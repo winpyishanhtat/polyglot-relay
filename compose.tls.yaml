@@ -1,0 +1,86 @@
+# Optional layer: encrypt all of the relay's own traffic with mutual TLS (see common/tls.py).
+#
+#   python tools/make_certs.py                     # once: writes certs/ (kept out of git)
+#   docker compose -f compose.yaml -f compose.libretranslate.yaml -f compose.tls.yaml up -d
+#
+# Every broker, worker, the dashboard and the listeners then talk TLS 1.2+ and must present a certificate
+# signed by the cluster CA in certs/; anything else cannot even complete a handshake.
+
+x-tls-environment: &tls-environment
+  POLYGLOT_TLS_CERT: /certs/node.pem
+  POLYGLOT_TLS_KEY: /certs/node-key.pem
+  POLYGLOT_TLS_CA: /certs/ca.pem
+
+services:
+  broker-1:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  broker-2:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  broker-3:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-en-1:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-en-2:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-my:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-id:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-ms:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-th:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-vi:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-tl:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-km:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  worker-lo:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  ui:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  listener-en:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  listener-my:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  demo-producer:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro
+  stt:
+    environment: *tls-environment
+    volumes:
+      - ./certs:/certs:ro

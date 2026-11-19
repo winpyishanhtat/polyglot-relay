@@ -9,3 +9,4 @@ eval/scenario_events.jsonl
 htmlcov/
 monitoring/view-token
 glossary.json
+certs/

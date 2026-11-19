@@ -1,0 +1,104 @@
+{
+  "sent": 120,
+  "complete": 120,
+  "missing": [],
+  "send_rate_per_second": 1.0,
+  "completed_per_second": 0.93,
+  "delay_seconds": {
+    "en": {
+      "median": null,
+      "p95": null,
+      "worst": null,
+      "count": 0
+    },
+    "my": {
+      "median": 2.77,
+      "p95": 7.35,
+      "worst": 7.65,
+      "count": 120
+    },
+    "id": {
+      "median": 1.89,
+      "p95": 10.31,
+      "worst": 10.84,
+      "count": 120
+    },
+    "ms": {
+      "median": 2.54,
+      "p95": 6.15,
+      "worst": 6.86,
+      "count": 120
+    },
+    "th": {
+      "median": 2.47,
+      "p95": 5.93,
+      "worst": 6.94,
+      "count": 120
+    },
+    "vi": {
+      "median": 2.15,
+      "p95": 5.69,
+      "worst": 6.84,
+      "count": 120
+    },
+    "tl": {
+      "median": 2.2,
+      "p95": 5.85,
+      "worst": 6.83,
+      "count": 120
+    },
+    "km": {
+      "median": 2.67,
+      "p95": 6.14,
+      "worst": 6.93,
+      "count": 120
+    },
+    "lo": {
+      "median": 3.01,
+      "p95": 6.37,
+      "worst": 7.0,
+      "count": 120
+    }
+  },
+  "refused": 0,
+  "rooms": [
+    "chaos-1",
+    "chaos-2"
+  ],
+  "marker": "chaos-dff456",
+  "failures": [
+    {
+      "killed": "polyglot-relay-broker-2-1",
+      "down_seconds": 7.3,
+      "at": 1792782290.6
+    },
+    {
+      "killed": "polyglot-relay-broker-2-1",
+      "down_seconds": 4.0,
+      "at": 1792782311.2
+    },
+    {
+      "killed": "polyglot-relay-broker-3-1",
+      "down_seconds": 3.0,
+      "at": 1792782328.5
+    },
+    {
+      "killed": "polyglot-relay-broker-3-1",
+      "down_seconds": 6.2,
+      "at": 1792782344.7
+    },
+    {
+      "killed": "polyglot-relay-broker-3-1",
+      "down_seconds": 3.6,
+      "at": 1792782364.1
+    },
+    {
+      "killed": "polyglot-relay-broker-3-1",
+      "down_seconds": 9.6,
+      "at": 1792782380.9
+    }
+  ],
+  "most_leaders_at_once": 1,
+  "longest_without_a_leader_seconds": 0.0,
+  "leader_samples": 186
+}

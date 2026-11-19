@@ -24,8 +24,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
-      - name: Light optional dependencies (numpy for the audio paths)
-        run: python -m pip install "numpy<2"
+      - name: Light optional dependencies (numpy for the audio paths, cryptography to make the TLS test certificates)
+        run: python -m pip install "numpy<2" cryptography
       - name: Python suite (also runs the JavaScript tests through Node)
         shell: bash
         run: |

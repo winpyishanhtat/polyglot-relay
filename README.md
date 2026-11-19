@@ -211,7 +211,7 @@ host is starved of CPU). Name lookups for a stopped container take about 4 s in 
 to a broker or worker goes through `common/netutil.py`, which puts a deadline on the lookup and remembers
 failures for a few seconds; without it a dead broker froze the dashboard and slowed re-registration.
 
-### Raft-style election (optional)
+### Raft (optional): election and a replicated job log
 
 `POLYGLOT_ELECTION=raft` replaces Bully with Raft's election rules: terms, at most one vote per broker per
 term, and leadership only with votes from a majority of all brokers. Two leaders can then never be elected in
@@ -220,9 +220,25 @@ for `POLYGLOT_HEARTBEAT_TIMEOUT` steps down and stops taking work, so the minori
 quiet rather than translating into the void. Every message carries the term, and replication from an older
 term is ignored, so a deposed leader cannot overwrite the new one's work. The term and vote are kept on disk
 (`POLYGLOT_RAFT_STATE`, `/data/raft-{id}.json` on Docker) so a restarted broker cannot vote twice. The price is
-availability: with three brokers the relay survives one failure, not two (use five brokers for two). Only the
-election is Raft; jobs are still replicated as described below, not through a Raft log. Bully stays the default
-because it keeps a lone surviving broker working.
+availability: with three brokers the relay survives one failure, not two (use five brokers for two). Bully stays
+the default because it keeps a lone surviving broker working.
+
+In Raft mode the unfinished jobs are also kept in a **replicated log** (`common/raft_log.py`), as Raft
+specifies: the leader appends each batch of new and finished jobs as a log entry and sends it to the others,
+and an entry is *committed* once a majority has stored it on disk. The speech-to-text side is acknowledged only
+then (it waits up to `POLYGLOT_RAFT_COMMIT_TIMEOUT`, default 3 s, and otherwise sends the chunk again), so an
+acknowledged chunk is on at least two of three brokers. A candidate whose log is behind cannot be elected, so
+a new leader always has every committed job, and replays the ones not yet finished. A follower that was away is
+brought up to date entry by entry, or with a snapshot of the job table once the log has been compacted (every
+500 entries); conflicting entries from a deposed leader are overwritten. The log and snapshot sit beside the
+election state (`raft-{id}.json.log`, `.snapshot`). `tests/test_raft_log.py` checks these rules on simulated
+networks, including 500 random steps of partitions, elections and proposals on five brokers, and on three real
+broker processes; breaking any one of six rules (the election restriction, the majority, the previous-entry
+check, conflict truncation, Raft's "current term only" commit rule, the follower commit bound) fails a test.
+On the live Docker stack with the SQLite journal turned off, so jobs could survive only through the log, four
+leader kills in a row while captions flowed (`results/chaos_raft_log_tls_leader_kills.json`) lost nothing:
+each new leader replayed 41-146 unfinished jobs from the log, all 100 captions arrived in all eight languages,
+there was never more than one leader, and the longest gap without one was 4.8 s.
 
 ### Jobs on disk
 
@@ -257,8 +273,24 @@ timestamp, a one-time nonce and the message type. The secret itself never travel
 message of every connection and refuses anything missing, wrong, older than two minutes, or replayed; a
 worker does the same for caption listeners, which first send a short `subscribe`. So a process on the same
 network that does not know the secret cannot register as a worker, inject captions, read a language's stream
-or disrupt an election. It authenticates, it does not encrypt: keep the ports on a private network (or put the
-cluster behind a VPN/TLS tunnel) if the captions themselves are sensitive.
+or disrupt an election. It authenticates, it does not encrypt; for that, add TLS.
+
+### Encryption: mutual TLS (optional)
+
+```bash
+python tools/make_certs.py            # once: a private CA and a certificate for the cluster, in certs/ (gitignored)
+docker compose -f compose.yaml -f compose.libretranslate.yaml -f compose.tls.yaml up -d
+```
+
+With `POLYGLOT_TLS_CERT`, `POLYGLOT_TLS_KEY` and `POLYGLOT_TLS_CA` set (`compose.tls.yaml` sets them and mounts
+`certs/` read-only), every connection on the relay's own protocol (broker to broker, worker, dashboard,
+speech-to-text and caption listener) is TLS 1.2 or newer and **both** ends must present a certificate signed by
+the cluster CA (`common/tls.py`). Nobody without one can read the captions on the wire or even complete a
+handshake: on the live stack a plaintext client got nothing, and a client with a certificate from another CA
+was refused during the handshake. The cluster secret still applies inside TLS, so the two together give
+encryption plus a second, independent check. The dashboard itself is still plain HTTP on port 8000; put
+HTTPS in front of it as described above. `tools/make_certs.py --name relay.example.org` adds host names to the certificate; keep
+`certs/ca-key.pem` off the servers once the certificates are made.
 
 ## Translation context and glossary
 
@@ -378,14 +410,39 @@ To measure whether translation context or a glossary helps, run `mt` twice, with
 `--context 2` (or `--glossary FILE`), and compare: `python -m eval.compare_mt results/mt_plain.json
 results/mt_context.json` gives chrF++ per language for both runs and a paired-bootstrap 95% interval for the
 difference. (FLEURS sentences are ordered by sentence id, which keeps an article's sentences together.)
-COMET is not included: it needs a 2 GB neural model and PyTorch; chrF++ is computed exactly as sacrebleu does.
+`--true-context DIR` (the FLEURS `test.tsv` files that `prepare_fleurs` saves) keeps only the clips whose previous
+sentence exists and gives the translator the sentences **really said before each one** (sentence ids id-2 and
+id-1), i.e. continuous speech, instead of the previous clips of the sample.
+
+COMET (`eval/comet_score.py`, model Unbabel/wmt22-comet-da) scores the same result files with a neural model
+trained on human quality judgements, which rewards meaning that chrF++'s character overlap can miss. It needs
+PyTorch, `unbabel-comet` and a 2.3 GB model, so it is not one of the relay's requirements; install it in a
+separate environment and point `HF_HOME` at a drive with room:
+
+```bash
+python -m eval.comet_score results/mt_plain.json results/mt_context.json --out results/comet.json
+```
+
+It loads the model holding its weights once rather than twice (about 2.5 GB at the peak instead of 5), so it runs
+on an 8 GB laptop; use `--batch-size 4` if memory is tight.
 
 Measured on 2026-10-19 (`results/context_ab.json`): 60 FLEURS sentences per language, each translated to
-English by Gemini without and with the two previous sentences. The differences were between -0.9 and +0.9
-chrF++ and **none was significant** (every 95% interval contains 0; e.g. Burmese 56.35 vs 55.77, Vietnamese
-62.86 vs 63.76). FLEURS sentences are mostly independent of each other, so this shows that context does no
-harm; the consistency it is meant for (names, pronouns, gender carried across sentences of one talk) needs a
-test set of continuous speech to measure.
+English by Gemini without and with the two previous sentences of the sample. The differences were between -0.9
+and +0.9 chrF++ and **none was significant** (every 95% interval contains 0; e.g. Burmese 56.35 vs 55.77,
+Vietnamese 62.86 vs 63.76). COMET on the same translations (`results/comet_context_ab.json`) moved by at most
+0.006 on a 0-1 scale: up for Lao and Vietnamese (+0.006 each, intervals above 0), down for Malay (-0.004), the
+rest within noise. With eight languages tested, one or two such small "significant" results are what chance
+alone produces.
+
+Continuous speech, measured on 2026-10-24 (`results/context_true_ab.json`, `--true-context`): 100 clips per
+language whose two preceding sentences of the same FLEURS article exist, translated without and with those real
+sentences as context. chrF++ again moved by at most 1.5 points and **no difference was significant** (Khmer
+60.94 vs 59.49, Lao 61.26 vs 62.50, the others within 0.3). 70-87% of the translations came out worded differently
+(Gemini also varies between identical requests) without bringing them closer to the human ones.
+COMET agrees (`results/comet_context_true.json`): every language moved by less than 0.004, seven of eight within
+noise and Lao (+0.003) just at the edge of significance. So the context is safe to send and costs little, but on
+read news text it brings no measurable gain; its value would be in talks where pronouns, names and gender really
+depend on the sentence before, which FLEURS has too few of to show.
 
 `failover_trials` kills the leader N times and reports the distribution of time-to-new-leader
 (4.75 s, SD 0.02 s over 10 trials with the default 1 s heartbeat / 3 s timeout; the earlier 2 s / 6 s

@@ -14,6 +14,7 @@ English split. Your own consented recordings work the same way.
     python -m eval.fleurs_eval asr --manifest data/manifest.jsonl --out results/asr.json
     python -m eval.fleurs_eval mt  --manifest data/manifest.jsonl --out results/mt.json
     python -m eval.fleurs_eval mt  --manifest data/manifest.jsonl --from-asr results/asr.json ...
+    python -m eval.fleurs_eval mt  --manifest data/manifest.jsonl --true-context data/tsv --context 2 ...
 
 `asr` runs the relay's real speech-to-text path (Gemini for Burmese/Khmer/Lao, Whisper for the
 rest) and reports character and word error rate, an empty-output count, time per clip and
@@ -200,12 +201,43 @@ def _sentence_order(item: dict) -> tuple:
         return (item["lang"], 0)
 
 
+def true_predecessors(items: list[dict], tsv_dir: pathlib.Path, depth: int = 2) -> dict[str, list[str]]:
+    """Continuous speech: for each clip, the sentences said just before it (sentence ids id-depth .. id-1, oldest
+    first) from the FLEURS test transcripts in tsv_dir (<fleurs code>.test.tsv, as eval/prepare_fleurs.py saves
+    them). FLEURS sentences come from articles a few consecutive sentences at a time, so id-1 is usually the
+    previous sentence of the same article. A clip whose id-1 is missing from the split is left out."""
+    from eval.prepare_fleurs import LANGUAGES, read_tsv
+    codes = {lang: code for code, lang in LANGUAGES.items()}
+    texts: dict[str, dict[int, str]] = {}
+    found: dict[str, list[str]] = {}
+    for item in items:
+        lang = item["lang"]
+        if lang not in texts:
+            path = tsv_dir / f"{codes.get(lang, lang)}.test.tsv"
+            rows = read_tsv(path.read_text(encoding="utf-8")) if path.exists() else []
+            texts[lang] = {int(r[0]): r[2] for r in rows if r[0].isdigit()}
+        try:
+            number = int(item.get("sentence_id") or "")
+        except ValueError:
+            continue
+        earlier = []
+        for back in range(1, depth + 1):
+            if number - back not in texts[lang]:
+                break
+            earlier.insert(0, texts[lang][number - back])
+        if earlier:
+            found[item["id"]] = earlier
+    return found
+
+
 def run_mt(items: list[dict], translate: Callable[..., str],
-           hypotheses: dict[str, str] | None = None, context: int = 0) -> list[dict]:
+           hypotheses: dict[str, str] | None = None, context: int = 0,
+           predecessors: dict[str, list[str]] | None = None) -> list[dict]:
     """Translate into English. hypotheses (id -> ASR text) switches to end-to-end scoring;
     a clip with no ASR text is translated from the empty string, i.e. scores as a failure.
     context > 0 gives the translator that many preceding sentences of the same language (in sentence-id
-    order, as the relay does with what was said before), for an A/B comparison with eval/compare_mt.py."""
+    order, as the relay does with what was said before), for an A/B comparison with eval/compare_mt.py.
+    predecessors (id -> the sentences really said before it) replaces those with the true preceding sentences."""
     results = []
     ordered = sorted(items, key=_sentence_order) if context else items
     previous: dict[str, list[str]] = {}
@@ -218,6 +250,8 @@ def run_mt(items: list[dict], translate: Callable[..., str],
         try:
             if not source_text.strip():
                 output = ""
+            elif context and predecessors is not None:
+                output = translate(source_text, item["lang"], predecessors.get(item["id"], [])[-context:] or None)
             elif context:
                 output = translate(source_text, item["lang"], earlier[-context:] or None)
             else:
@@ -285,13 +319,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--from-asr", type=pathlib.Path, help="mt only: translate this asr run's output")
     parser.add_argument("--context", type=int, default=0,
                         help="mt only: give the translator this many preceding sentences (the relay's default is 2)")
+    parser.add_argument("--true-context", type=pathlib.Path, metavar="TSV_DIR",
+                        help="mt only: keep the clips whose previous sentence is in these FLEURS test.tsv files, and "
+                             "with --context give the translator the sentences really said before each one")
     parser.add_argument("--glossary", type=pathlib.Path, help="mt only: use this glossary file (POLYGLOT_GLOSSARY_FILE)")
     args = parser.parse_args(argv)
     if args.glossary:
         import os
         os.environ["POLYGLOT_GLOSSARY_FILE"] = str(args.glossary)
 
-    items = load_manifest(args.manifest, args.langs, args.limit)
+    predecessors = None
+    if args.true_context:
+        items = load_manifest(args.manifest, args.langs)
+        predecessors = true_predecessors(items, args.true_context, max(1, args.context))
+        kept: dict[str, list[dict]] = {}
+        for item in items:
+            if item["id"] in predecessors and item.get("english"):
+                kept.setdefault(item["lang"], []).append(item)
+        items = [item for group in kept.values() for item in group[:args.limit]]
+    else:
+        items = load_manifest(args.manifest, args.langs, args.limit)
     if args.mode == "asr":
         results = run_asr(items, default_transcriber(args.model, args.stt))
         summary = summarize_asr(results)
@@ -300,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         hypotheses = None
         if args.from_asr:
             hypotheses = {r["id"]: r["hypothesis"] for r in json.loads(args.from_asr.read_text(encoding="utf-8"))["results"]}
-        results = run_mt(items, default_translator("en"), hypotheses, context=max(0, args.context))
+        results = run_mt(items, default_translator("en"), hypotheses, context=max(0, args.context), predecessors=predecessors)
         summary = summarize_mt(results)
         table = markdown_table(summary, MT_COLUMNS)
     args.out.parent.mkdir(parents=True, exist_ok=True)

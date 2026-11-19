@@ -1,0 +1,90 @@
+{
+  "id": {
+    "sentences": 100,
+    "before": 69.57,
+    "after": 69.56,
+    "difference": -0.02,
+    "difference_ci95": [
+      -0.91,
+      0.87
+    ],
+    "significant": false
+  },
+  "km": {
+    "sentences": 100,
+    "before": 60.94,
+    "after": 59.49,
+    "difference": -1.45,
+    "difference_ci95": [
+      -3.23,
+      0.05
+    ],
+    "significant": false
+  },
+  "lo": {
+    "sentences": 100,
+    "before": 61.26,
+    "after": 62.5,
+    "difference": 1.24,
+    "difference_ci95": [
+      -0.01,
+      2.39
+    ],
+    "significant": false
+  },
+  "ms": {
+    "sentences": 100,
+    "before": 68.47,
+    "after": 68.21,
+    "difference": -0.27,
+    "difference_ci95": [
+      -1.36,
+      0.93
+    ],
+    "significant": false
+  },
+  "my": {
+    "sentences": 100,
+    "before": 58.2,
+    "after": 57.98,
+    "difference": -0.22,
+    "difference_ci95": [
+      -1.38,
+      1.03
+    ],
+    "significant": false
+  },
+  "th": {
+    "sentences": 100,
+    "before": 59.35,
+    "after": 59.28,
+    "difference": -0.07,
+    "difference_ci95": [
+      -1.26,
+      1.17
+    ],
+    "significant": false
+  },
+  "tl": {
+    "sentences": 100,
+    "before": 70.86,
+    "after": 71.03,
+    "difference": 0.17,
+    "difference_ci95": [
+      -0.75,
+      1.13
+    ],
+    "significant": false
+  },
+  "vi": {
+    "sentences": 100,
+    "before": 62.34,
+    "after": 62.39,
+    "difference": 0.05,
+    "difference_ci95": [
+      -1.39,
+      1.41
+    ],
+    "significant": false
+  }
+}

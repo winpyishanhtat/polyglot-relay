@@ -21,6 +21,7 @@ from collections import OrderedDict, deque
 from typing import Any
 
 from common import config
+from common import tls
 import glossary
 from common.discovery import connect_to_leader
 from common.protocol import ProtocolError, authenticate, cluster_secret, decode_stream, encode, recv_one
@@ -705,13 +706,22 @@ class TranslatorWorker:
                 continue
             except OSError:
                 return
-            if cluster_secret():
-                # With a cluster secret, a caption listener must first prove it knows it (its "subscribe").
+            if cluster_secret() or tls.enabled():
+                # A TLS handshake, and with a cluster secret a "subscribe" that proves it, come first.
                 threading.Thread(target=self._admit_listener, args=(conn, address), daemon=True).start()
                 continue
             self._welcome_listener(conn, address)
 
     def _admit_listener(self, conn: socket.socket, address) -> None:
+        if tls.enabled():
+            try:
+                conn = tls.server_wrap(conn)
+            except (OSError, ValueError) as exc:
+                LOG.warning("Refused a listener from %s: TLS handshake failed (%s)", address[0], exc)
+                return
+            if not cluster_secret():
+                self._welcome_listener(conn, address)
+                return
         try:
             conn.settimeout(3)
             first = recv_one(conn)

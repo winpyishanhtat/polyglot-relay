@@ -155,7 +155,8 @@ class RaftElection:
             started = time.monotonic()
             votes = 1
             newer = 0
-            for reply in self._ask_all({"type": "vote_request", "term": term, "candidate_id": self.broker_id}):
+            for reply in self._ask_all({"type": "vote_request", "term": term, "candidate_id": self.broker_id,
+                                        **self._vote_request_extra()}):
                 if int(reply.get("term", 0)) > term:
                     newer = max(newer, int(reply["term"]))
                 elif reply.get("granted"):
@@ -170,6 +171,7 @@ class RaftElection:
                         self.role = "leader"
                         self._last_majority = time.monotonic()
                         changed = self._set_leader(self.broker_id)
+                        self._became_leader()
                     elif self.role == "candidate":
                         self.role = "follower"       # lost or split: wait for a leader or the next timeout
             if won:
@@ -191,7 +193,8 @@ class RaftElection:
         with self._lock:
             if term > self.term:
                 changed = self._step_down(term)
-            granted = term == self.term and self.voted_for in (None, candidate) and self.role != "leader"
+            granted = (term == self.term and self.voted_for in (None, candidate) and self.role != "leader"
+                       and self._log_ok(message))
             if granted:
                 self.voted_for = candidate
                 self._save()
@@ -247,6 +250,17 @@ class RaftElection:
                 changed = self._set_leader(None)
         if changed:
             self.on_leader_change(self._leader_id)
+
+    # ---- hooks for the replicated log (common/raft_log.py) -----------------------------------------
+
+    def _vote_request_extra(self) -> dict:
+        return {}
+
+    def _log_ok(self, message: dict) -> bool:
+        return True
+
+    def _became_leader(self) -> None:
+        """Called with the lock held when this broker has just won an election."""
 
     # ---- Bully messages from brokers that run the other algorithm are ignored ----------------------
 

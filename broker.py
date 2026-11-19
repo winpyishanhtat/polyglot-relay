@@ -26,6 +26,8 @@ from common import netutil
 from common.election import BullyElection
 from common.heartbeat import FailureDetector
 from common.raft import RaftElection
+from common.raft_log import RaftNode
+from common import tls
 from common.protocol import ProtocolError, authenticate, decode_stream, encode, recv_one
 from job_journal import JobJournal
 
@@ -45,6 +47,8 @@ REPLICA_MAX_JOBS = 3000
 REPLICA_MAX_AGE = 180.0
 # After taking over, wait this long for workers to re-register before replaying the replicated work.
 REPLAY_DELAY = float(os.getenv("POLYGLOT_REPLAY_DELAY") or "1.0")
+# Raft mode: how long the leader waits for a majority to store a chunk's jobs before acknowledging the producer.
+RAFT_COMMIT_TIMEOUT = float(os.getenv("POLYGLOT_RAFT_COMMIT_TIMEOUT") or "3.0")
 MAX_JOBS_REMEMBERED = 1800
 
 
@@ -159,12 +163,16 @@ class Broker:
         self._clients_lock = threading.Lock()
         if config.ELECTION_MODE == "raft":
             state = (os.getenv("POLYGLOT_RAFT_STATE") or "").replace("{id}", str(broker_id)) or None
-            self.election = RaftElection(
+            # Full Raft: in-flight jobs live in a replicated log committed by a majority (common/raft_log.py).
+            self.election = RaftNode(
                 broker_id=broker_id,
                 peer_ids=[b["id"] for b in config.BROKERS],
                 request=self._peer_request,
                 on_leader_change=self._leader_changed,
                 heartbeat_timeout=config.HEARTBEAT_TIMEOUT,
+                apply=self._apply_raft,
+                snapshot_state=self._raft_snapshot,
+                restore_state=self._raft_restore,
                 state_path=state,
                 logger=LOG,
             )
@@ -204,7 +212,9 @@ class Broker:
                 # keep feeding it chunks that no worker will ever see.
                 LOG.info("Demoted; disconnecting clients so they can discover the new leader")
                 self._disconnect_clients()
-        elif self.replica:
+        elif self.replica or self.raft:
+            # With Raft the table may still be empty here: entries the old leader committed are applied
+            # once this leader's own first entry commits, which _replay_replica waits for.
             threading.Thread(target=self._replay_replica, name="replay-replica", daemon=True).start()
 
     def _peer_request(self, peer_id: int, message: dict) -> dict | None:
@@ -264,6 +274,12 @@ class Broker:
 
     def _handle_connection(self, conn: socket.socket, address: tuple[str, int]) -> None:
         worker: WorkerConnection | None = None
+        if tls.enabled():
+            try:
+                conn = tls.server_wrap(conn)        # no cluster certificate, no conversation
+            except (OSError, ValueError) as exc:
+                LOG.warning("Refused a connection from %s: TLS handshake failed (%s)", address[0], exc)
+                return
         try:
             messages = decode_stream(conn)
             first = next(messages)
@@ -287,6 +303,12 @@ class Broker:
                 return
             if kind == "leader_heartbeat" and self.raft:
                 conn.sendall(encode(self.election.handle_heartbeat(first)))
+                return
+            if kind == "append_entries" and self.raft:
+                conn.sendall(encode(self.election.handle_append(first)))
+                return
+            if kind == "install_snapshot" and self.raft:
+                conn.sendall(encode(self.election.handle_install_snapshot(first)))
                 return
             if kind == "replicate_batch":
                 if self.raft and int(first.get("term") or 0) < self.election.term:
@@ -334,8 +356,11 @@ class Broker:
                             break
                         self.route_chunk(message)
                         # The chunk is routed and mirrored to the standbys: tell the producer it can forget it.
-                        # A producer that never gets this (this broker died first) sends it again.
-                        self._replicate_flush()
+                        # A producer that never gets this (this broker died first) sends it again. With Raft,
+                        # "mirrored" means committed: stored on a majority of brokers.
+                        if not self._replicate_and_confirm():
+                            LOG.warning("Chunk %s not yet stored on a majority; not acknowledged", message.get("chunk_id"))
+                            continue
                         if message.get("ack_id"):
                             conn.sendall(encode({"type": "chunk_ack", "chunk_id": message.get("chunk_id"),
                                                  "ack_id": message["ack_id"]}))
@@ -594,8 +619,16 @@ class Broker:
                 return
             self._replicate_done.append([str(chunk_id), lang])
 
+    def _replicate_and_confirm(self) -> bool:
+        """Flush, and in Raft mode wait until everything this leader has logged is committed by a majority."""
+        self._replicate_flush()
+        if not self.raft:
+            return True
+        return self.election.wait_committed(self.election.last_index(), RAFT_COMMIT_TIMEOUT)
+
     def _replicate_flush(self) -> bool:
-        """Send what accumulated since the last flush to every other broker. Best effort."""
+        """Send what accumulated since the last flush to every other broker: best effort with Bully, as one
+        entry of the replicated log with Raft."""
         with self._replication_lock:
             adds = [{"chunk": e["chunk"], "langs": list(e["langs"])} for e in self._replicate_adds.values() if e["langs"]]
             done = list(self._replicate_done)
@@ -603,6 +636,11 @@ class Broker:
             self._replicate_done.clear()
         if not adds and not done:
             return False
+        if self.raft:
+            if self.election.propose({"adds": adds, "done": done}) is None:
+                return False
+            self.election.replicate()
+            return True
         for start in range(0, max(len(adds), 1), 100):
             batch = {"type": "replicate_batch", "leader_id": self.broker_id, "adds": adds[start:start + 100],
                      "done": done if start == 0 else [], "term": getattr(self.election, "term", None)}
@@ -641,10 +679,33 @@ class Broker:
             while self.replica and now - next(iter(self.replica.values()))["at"] > REPLICA_MAX_AGE:
                 self.replica.popitem(last=False)
 
+    # ---- Raft: the state machine is the table of unfinished jobs (self.replica) -------------------------
+
+    def _apply_raft(self, data: dict) -> None:
+        self._apply_replication(data)
+
+    def _raft_snapshot(self) -> list:
+        with self._jobs_lock:
+            return [{"chunk": entry["chunk"], "lang": lang} for (_chunk_id, lang), entry in self.replica.items()]
+
+    def _raft_restore(self, state) -> None:
+        now = time.time()
+        with self._jobs_lock:
+            self.replica.clear()
+            for item in state or []:
+                chunk = item.get("chunk") or {}
+                if chunk.get("chunk_id") is not None:
+                    self.replica[(str(chunk["chunk_id"]), item.get("lang"))] = {"chunk": chunk, "at": now}
+
     def _replay_replica(self) -> None:
         """This broker just became leader: deliver the work the old leader had not finished."""
         if self.stop_event.wait(REPLAY_DELAY):
             return
+        if self.raft:
+            # Everything the previous leader committed is in our log (the election restriction ensures it);
+            # once our own first entry is committed, all of it is, and is applied to the table.
+            self.election.wait_committed(self.election.last_index(), RAFT_COMMIT_TIMEOUT)
+            self.election._apply_committed()
         with self._jobs_lock:
             entries = list(self.replica.items())
             self.replica.clear()
@@ -694,7 +755,8 @@ class Broker:
         counters = [{"outcome": outcome, "lang": lang, "value": value} for (outcome, lang), value in sorted(self.counters.items())]
         return {"members": members, "jobs": jobs, "counters": counters, "waiting": waiting, "pending": pending,
                 "broker_id": self.broker_id, "term": getattr(self.election, "term", None),
-                "election": getattr(self.election, "mode", "bully")}
+                "election": getattr(self.election, "mode", "bully"),
+                **({"raft": self.election.status()} if hasattr(self.election, "status") else {})}
 
     def _publish_translation(self, message: dict) -> None:
         lang = str(message.get("lang"))

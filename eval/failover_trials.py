@@ -26,6 +26,7 @@ import time
 from common import config
 from common.protocol import encode, recv_one
 from eval import metrics
+from common import netutil
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TIMING_VARIABLES = ("POLYGLOT_HEARTBEAT_INTERVAL", "POLYGLOT_HEARTBEAT_TIMEOUT",
@@ -41,7 +42,7 @@ def free_port() -> int:
 def heartbeat(port: int, timeout: float = 0.5) -> dict | None:
     """The broker's own answer to a heartbeat, or None if it does not answer."""
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout) as sock:
+        with netutil.connect("127.0.0.1", port, timeout) as sock:
             sock.settimeout(timeout)
             sock.sendall(encode({"type": "heartbeat", "sender_id": "trial", "role": "broker"}))
             return recv_one(sock)

@@ -24,6 +24,8 @@ import socket
 import threading
 import time
 
+from common import tls
+
 REFRESH_AFTER = 15.0          # re-check a known address in the background after this long
 REFRESH_BACKOFF = 2.0         # but never more often than this per host (less than a heartbeat timeout)
 NEGATIVE_TTL = 1.0            # after a failed *first* lookup, fail instantly for this long
@@ -120,7 +122,10 @@ def connect(host: str, port: int, timeout: float) -> socket.socket:
     first success, and a refused connection to a known address fails at once."""
     address = resolve(host, timeout)
     try:
-        return socket.create_connection((address, port), timeout)
+        sock = socket.create_connection((address, port), timeout)
+        if tls.enabled():
+            sock = tls.client_wrap(sock)     # encrypted and mutually authenticated (common/tls.py)
+        return sock
     except OSError:
         if not _is_address(host):
             _refresh_in_background(host)     # maybe the container came back at a different address

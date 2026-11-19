@@ -15,7 +15,9 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import threading
+import weakref
 import time
 from collections import OrderedDict
 from collections.abc import Iterator
@@ -26,7 +28,7 @@ MESSAGE_TYPES = {
     "register", "register_ack", "transcript_chunk", "translated_chunk",
     "heartbeat", "heartbeat_ack", "election", "election_ok",
     "leader_announce", "discover_worker", "worker_info", "error", "chunk_status", "replicate_batch", "chunk_ack",
-    "subscribe", "vote_request", "vote_reply", "leader_heartbeat",
+    "subscribe", "vote_request", "vote_reply", "leader_heartbeat", "append_entries", "append_reply", "install_snapshot",
 }
 
 AUTH_WINDOW_SECONDS = 120          # a proof older or newer than this is refused (clocks may differ a little)
@@ -93,9 +95,17 @@ def encode(msg: dict[str, Any]) -> bytes:
     return (json.dumps(sign(msg), ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
+# A TLS socket cannot peek, so recv_one reads ahead on one and keeps what follows its frame here, for the next
+# recv_one or decode_stream on the same socket. Weak keys: a closed, dropped socket takes its leftovers with it.
+_leftover: "weakref.WeakKeyDictionary[socket.socket, bytes]" = weakref.WeakKeyDictionary()
+
+
 def decode_stream(sock: socket.socket) -> Iterator[dict[str, Any]]:
     """Yield complete messages from a socket until the peer disconnects."""
-    buffer = bytearray()
+    buffer = bytearray(_leftover.pop(sock, b""))
+    if b"\n" in buffer:
+        sock = _Replay(sock, bytes(buffer))
+        buffer = bytearray()
     while True:
         chunk = sock.recv(65536)
         if not chunk:
@@ -117,8 +127,39 @@ def decode_stream(sock: socket.socket) -> Iterator[dict[str, Any]]:
             yield message
 
 
+class _Replay:
+    """Serves bytes already read ahead, then reads from the socket (only used for TLS sockets)."""
+
+    def __init__(self, sock, pending: bytes) -> None:
+        self.sock, self.pending = sock, pending
+
+    def recv(self, size: int) -> bytes:
+        if self.pending:
+            chunk, self.pending = self.pending[:size], self.pending[size:]
+            return chunk
+        return self.sock.recv(size)
+
+
+def _recv_one_buffered(sock) -> bytes:
+    data = bytearray(_leftover.pop(sock, b""))
+    while b"\n" not in data:
+        chunk = sock.recv(65536)
+        if not chunk:
+            raise ConnectionError("peer closed before sending a response")
+        data.extend(chunk)
+        if len(data) > 1_000_000 and b"\n" not in data:
+            raise ProtocolError("JSON frame exceeds 1 MB")
+    line, _, rest = bytes(data).partition(b"\n")
+    if rest:
+        _leftover[sock] = rest
+    return line
+
+
 def recv_one(sock: socket.socket) -> dict[str, Any]:
     """Receive one frame without consuming bytes from a following frame."""
+    if isinstance(sock, ssl.SSLSocket):
+        data = bytearray(_recv_one_buffered(sock))
+        return _parse(data)
     # Peek, then consume exactly up to the end of this frame. Reading one byte at a time made a 300 KB
     # reply (the broker's job table) take ~1.6s - 160x slower than one bulk read - and the dashboard
     # asks for it every second. Peeking keeps the guarantee that bytes of a following frame stay unread.
@@ -138,6 +179,10 @@ def recv_one(sock: socket.socket) -> dict[str, Any]:
         data.extend(chunk)
         if len(data) > 1_000_000:
             raise ProtocolError("JSON frame exceeds 1 MB")
+    return _parse(data)
+
+
+def _parse(data: bytearray) -> dict[str, Any]:
     try:
         message = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

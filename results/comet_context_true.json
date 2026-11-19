@@ -1,0 +1,163 @@
+{
+  "model": "Unbabel/wmt22-comet-da",
+  "runs": {
+    "context_true/mt_plain_all.json": {
+      "id": {
+        "sentences": 100,
+        "comet": 0.902
+      },
+      "km": {
+        "sentences": 100,
+        "comet": 0.882
+      },
+      "lo": {
+        "sentences": 100,
+        "comet": 0.8851
+      },
+      "ms": {
+        "sentences": 100,
+        "comet": 0.8965
+      },
+      "my": {
+        "sentences": 100,
+        "comet": 0.8815
+      },
+      "th": {
+        "sentences": 100,
+        "comet": 0.89
+      },
+      "tl": {
+        "sentences": 100,
+        "comet": 0.8902
+      },
+      "vi": {
+        "sentences": 100,
+        "comet": 0.8802
+      }
+    },
+    "context_true/mt_context_all.json": {
+      "id": {
+        "sentences": 100,
+        "comet": 0.9036
+      },
+      "km": {
+        "sentences": 100,
+        "comet": 0.8815
+      },
+      "lo": {
+        "sentences": 100,
+        "comet": 0.8881
+      },
+      "ms": {
+        "sentences": 100,
+        "comet": 0.8943
+      },
+      "my": {
+        "sentences": 100,
+        "comet": 0.8806
+      },
+      "th": {
+        "sentences": 100,
+        "comet": 0.8906
+      },
+      "tl": {
+        "sentences": 100,
+        "comet": 0.8921
+      },
+      "vi": {
+        "sentences": 100,
+        "comet": 0.883
+      }
+    }
+  },
+  "comparison": {
+    "id": {
+      "sentences": 100,
+      "before": 0.902,
+      "after": 0.9036,
+      "difference": 0.0016,
+      "difference_ci95": [
+        -0.0006,
+        0.0039
+      ],
+      "significant": false
+    },
+    "km": {
+      "sentences": 100,
+      "before": 0.882,
+      "after": 0.8815,
+      "difference": -0.0005,
+      "difference_ci95": [
+        -0.0037,
+        0.0027
+      ],
+      "significant": false
+    },
+    "lo": {
+      "sentences": 100,
+      "before": 0.8851,
+      "after": 0.8881,
+      "difference": 0.003,
+      "difference_ci95": [
+        0.0,
+        0.006
+      ],
+      "significant": true
+    },
+    "ms": {
+      "sentences": 100,
+      "before": 0.8965,
+      "after": 0.8943,
+      "difference": -0.0023,
+      "difference_ci95": [
+        -0.0066,
+        0.0016
+      ],
+      "significant": false
+    },
+    "my": {
+      "sentences": 100,
+      "before": 0.8815,
+      "after": 0.8806,
+      "difference": -0.0008,
+      "difference_ci95": [
+        -0.0044,
+        0.0025
+      ],
+      "significant": false
+    },
+    "th": {
+      "sentences": 100,
+      "before": 0.89,
+      "after": 0.8906,
+      "difference": 0.0006,
+      "difference_ci95": [
+        -0.0025,
+        0.0041
+      ],
+      "significant": false
+    },
+    "tl": {
+      "sentences": 100,
+      "before": 0.8902,
+      "after": 0.8921,
+      "difference": 0.0018,
+      "difference_ci95": [
+        -0.0007,
+        0.0045
+      ],
+      "significant": false
+    },
+    "vi": {
+      "sentences": 100,
+      "before": 0.8802,
+      "after": 0.883,
+      "difference": 0.0028,
+      "difference_ci95": [
+        -0.0009,
+        0.0066
+      ],
+      "significant": false
+    }
+  }
+}

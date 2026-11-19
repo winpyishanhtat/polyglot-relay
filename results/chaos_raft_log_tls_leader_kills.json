@@ -1,0 +1,73 @@
+{
+  "sent": 100,
+  "complete": 100,
+  "missing": [],
+  "send_rate_per_second": 1.0,
+  "completed_per_second": 0.71,
+  "delay_seconds": {
+    "en": {
+      "median": null,
+      "p95": null,
+      "worst": null,
+      "count": 0
+    },
+    "my": {
+      "median": 13.98,
+      "p95": 23.92,
+      "worst": 24.8,
+      "count": 100
+    },
+    "id": {
+      "median": 6.33,
+      "p95": 16.43,
+      "worst": 17.9,
+      "count": 100
+    },
+    "ms": {
+      "median": 61.3,
+      "p95": 71.1,
+      "worst": 72.32,
+      "count": 100
+    },
+    "th": {
+      "median": 5.85,
+      "p95": 15.61,
+      "worst": 16.36,
+      "count": 100
+    },
+    "vi": {
+      "median": 7.44,
+      "p95": 17.38,
+      "worst": 18.45,
+      "count": 100
+    },
+    "tl": {
+      "median": 8.9,
+      "p95": 18.93,
+      "worst": 19.56,
+      "count": 100
+    },
+    "km": {
+      "median": 11.05,
+      "p95": 21.07,
+      "worst": 21.63,
+      "count": 100
+    },
+    "lo": {
+      "median": 7.62,
+      "p95": 18.39,
+      "worst": 18.96,
+      "count": 100
+    }
+  },
+  "refused": 0,
+  "rooms": [
+    "chaos-1",
+    "chaos-2"
+  ],
+  "marker": "chaos-6aa4f8",
+  "failures": [],
+  "most_leaders_at_once": 1,
+  "longest_without_a_leader_seconds": 4.8,
+  "leader_samples": 224
+}

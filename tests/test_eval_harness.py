@@ -320,6 +320,22 @@ class MtRunTests(unittest.TestCase):
         summary = fleurs_eval.summarize_mt(fleurs_eval.run_mt(self.ITEMS, broken))["my"]
         self.assertEqual((summary["errors"], summary["empty_outputs"], summary["chrf_pp"]), (2, 2, 0.0))
 
+    def test_true_context_is_the_sentences_said_just_before(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        rows = [["10", "a.wav", "sentence ten", "x", "", "", ""], ["11", "b.wav", "sentence eleven", "x", "", "", ""],
+                ["12", "c.wav", "sentence twelve", "x", "", "", ""], ["30", "d.wav", "thirty", "x", "", "", ""]]
+        (pathlib.Path(directory.name) / "my_mm.test.tsv").write_text("\n".join("\t".join(r) for r in rows) + "\n", encoding="utf-8")
+        items = [{"id": "my-12", "lang": "my", "sentence_id": "12", "transcript": "twelve", "english": "Twelve."},
+                 {"id": "my-11", "lang": "my", "sentence_id": "11", "transcript": "eleven", "english": "Eleven."},
+                 {"id": "my-30", "lang": "my", "sentence_id": "30", "transcript": "thirty", "english": "Thirty."}]
+        found = fleurs_eval.true_predecessors(items, pathlib.Path(directory.name), depth=2)
+        self.assertEqual(found, {"my-12": ["sentence ten", "sentence eleven"], "my-11": ["sentence ten"]})
+        seen = {}
+        fleurs_eval.run_mt(items[:2], lambda text, lang, context=None: seen.setdefault(text, context) and "x",
+                           context=2, predecessors=found)
+        self.assertEqual(seen, {"twelve": ["sentence ten", "sentence eleven"], "eleven": ["sentence ten"]})
+
     def test_default_translator_returns_just_the_text(self):
         with mock.patch("translator_worker.Translator") as cls:
             cls.return_value.translate.return_value = ("Hello", "gemini-text")
