@@ -671,7 +671,7 @@ class MainTests(unittest.TestCase):
         server.serve_forever.side_effect = KeyboardInterrupt
         with mock.patch.object(sys, "argv", ["web_ui.py", "--port", "9999"]), \
                 mock.patch.object(web_ui, "DashboardRuntime", return_value=runtime), \
-                mock.patch.object(web_ui, "ThreadingHTTPServer", return_value=server) as cls:
+                mock.patch.object(web_ui, "DashboardServer", return_value=server) as cls:
             web_ui.main()
         self.assertEqual(cls.call_args.args[0], ("127.0.0.1", 9999))
         self.assertIs(DashboardHandler.runtime, runtime)

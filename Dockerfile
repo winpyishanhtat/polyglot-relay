@@ -72,6 +72,11 @@ RUN for i in 1 2 3; do \
         sleep 5; \
     done; \
     exit 1
+# The English parser for linguistics.py (tagging, dependency parse, names). Optional: if it cannot be downloaded
+# the image still builds and the dashboard uses its dependency-free rule layer. Pinned to the spaCy 3.8 series.
+RUN python -m pip install --retries 5 --timeout 120 \
+        "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" \
+    || echo "en_core_web_sm not installed: syntactic analysis will use the rule layer"
 COPY --chown=polyglot:polyglot . /app
 # Pre-create the Whisper model cache dir with polyglot ownership: it's
 # where compose.yaml mounts a named volume for it, and an empty named

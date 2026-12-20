@@ -52,6 +52,7 @@ Two broker replicas run a real **Bully leader-election** protocol; translator wo
 - **Rooms** — many separate audiences on one relay (`?room=hall-a`), each with its own captions and history
 - **Push updates** — captions reach browsers the moment they are translated (Server-Sent Events), not on the next poll
 - **Translation with context and a glossary** — the previous sentences and an event glossary keep names and terms consistent
+- **Syntactic analysis** — tokenization, POS tags, a dependency parse, lemmas, noun chunks, names and stop words; used to avoid translating half a clause when the microphone cuts speech at a pause
 - **Raft-style election (optional)** — majority votes and terms, so a network split can never produce two leaders
 - **Authenticated cluster** — a shared secret (HMAC) that every broker, worker and listener must prove
 - **Monitoring** — Prometheus metrics and a ready-made Grafana dashboard: delay per language, queues, redeliveries, leadership
@@ -102,6 +103,7 @@ Grafana shows it) is in [docs/DEMO.md](docs/DEMO.md).
 ├── history.py                  # Caption history: SQLite store per room, exports (text, CSV, JSON, SRT)
 ├── glossary.py                 # Event glossary and translation context
 ├── fragment_guard.py           # Drops transcripts invented for silence or music
+├── linguistics.py              # Tokens, POS, dependency parse, lemmas, chunks, names, stop words; "is the clause finished?"
 ├── job_journal.py              # Unfinished jobs on each broker's disk
 ├── metrics.py                  # Prometheus metrics (served at /metrics)
 ├── tts.py                      # Read-aloud: Gemini speech, disk cache, voices, daily allowance
@@ -128,7 +130,8 @@ You'll need a [Gemini API key](https://aistudio.google.com/apikey) (set via `GEM
 
 ## Running it for other people
 
-The defaults suit one person on one machine. Before others can reach it:
+The defaults suit one person on one machine: port 8000 is published on `127.0.0.1` only. Before others can
+reach it, set `POLYGLOT_UI_BIND=0.0.0.0` in `.env` (or put a reverse proxy on the same machine) and:
 
 1. Set `POLYGLOT_ACCESS_TOKEN` in `.env`. Anyone can then *watch* captions, but submitting text,
    uploading audio, going live and clearing need the token (sent as `X-Access-Token`). Give the
@@ -146,6 +149,13 @@ The defaults suit one person on one machine. Before others can reach it:
    `/health` stays open. Share listener links as `https://HOST/listen/th?token=THE_TOKEN`; the first visit
    stores it in an HttpOnly cookie. The access token also opens the room, so the presenter can watch it,
    but a viewer's token never allows changes. With both set, viewers read and listen, the presenter changes.
+7. A change sent from a browser must come from the dashboard's own page: a POST whose `Origin` is another
+   site is refused (403), so a web page elsewhere cannot post or clear captions through a visitor's browser.
+   If a reverse proxy rewrites the `Host` header, list the public address in `POLYGLOT_ALLOWED_ORIGINS`.
+8. Connection floods are bounded: at most `POLYGLOT_MAX_CONNECTIONS` (400) connections and
+   `POLYGLOT_MAX_EVENT_STREAMS` (200) push streams at once, and a request that goes silent for
+   `POLYGLOT_HTTP_TIMEOUT` (30) seconds is dropped. A browser turned away from the push stream retries
+   after 15 seconds and polls meanwhile.
 
 ## Rooms
 
@@ -153,7 +163,9 @@ One relay can serve many separate audiences. Add `?room=NAME` to the dashboard a
 **Room** box at the top): that room has its own captions, chunk table, live microphone, history and exports,
 and its own listener page (`/listen?room=NAME`). Names are up to 32 lowercase letters, digits or dashes; the
 default room is `main`. Rooms are created on first use, up to `POLYGLOT_MAX_ROOMS` (default 20), and rooms
-with saved history come back after a restart. The brokers and workers do not know about rooms: the room
+with saved history come back after a restart. When the limit is reached, an empty room nobody is watching
+(no captions, no history, no work in flight, no open push stream) gives its place to the new one, oldest
+first, so merely visiting room names cannot use up the slots. The brokers and workers do not know about rooms: the room
 travels in the chunk id (`hall-a~ui-...`), so every room shares the same worker pools and failover. Every API
 takes the `room` parameter (`/api/history?room=hall-a`, `POST /api/captions?room=hall-a`, ...), and
 `/api/rooms` lists them.
@@ -308,6 +320,67 @@ HTTPS in front of it as described above. `tools/make_certs.py --name relay.examp
   is asked again with the same placeholders, so the name comes back as written. The file is re-read when it
   changes, so terms can be added during an event. In Docker, copy it into the project before building, or
   mount it (`- ./glossary.json:/glossary.json:ro` on the workers) and set `POLYGLOT_GLOSSARY_FILE=/glossary.json`.
+
+## Syntactic analysis
+
+The live microphone is cut at pauses, and people pause in the middle of clauses ("we will meet at the ... station
+tomorrow"). Each slice is transcribed and translated on its own, and half a clause translates badly in every target
+language. `linguistics.py` reads the speaker's text and says whether the clause is **finished**; if it is not, the
+dashboard holds the fragment and joins it to the next slice of the room before sending it for translation.
+
+**Which method does what** (and which was deliberately *not* used for translation):
+
+| Method | Used for |
+|---|---|
+| Tokenization | Everything below; language-aware (Thai, Burmese, Khmer and Lao have no spaces, so they give phrases, not words) |
+| POS tagging, **dependency parse** | The "is the clause finished?" decision: a preposition with no object, a subordinate clause with no main clause, a long stretch with no verb |
+| Morphological analysis (lemmas, features) | Key terms: "mosques" and "mosque" count as one |
+| Chunking (noun phrases), named entities | The names and noun phrases of a session, listed at `/api/entities` as glossary candidates |
+| Stop-word removal | Key-term extraction only. **Never applied to the text sent for translation**: dropping "not" or "the" changes the meaning and the grammar the translators rely on |
+
+The decision, cheapest evidence first: sentence-final punctuation means finished; a trailing ellipsis, dash or colon
+means not; a closed list of words that cannot end a clause (*the, of, and, will, yang, của, ang ...*) means not; then
+the parse. Only English has a parser (spaCy `en_core_web_sm`, 12 MB, about 8 ms per check). Indonesian, Malay,
+Vietnamese and Tagalog use the word lists alone; Thai, Burmese, Khmer and Lao are never held. Without spaCy, or if its
+model cannot be installed, everything falls back to the word lists. A held fragment waits up to
+`POLYGLOT_SYNTAX_HOLD_SECONDS` after its audio arrived (default: the longest slice, 8 s, plus 2, because the next
+slice reaches the server at most one slice later) and is then sent as it is, but never while a later slice of the
+same room is still being transcribed, since that may be the continuation. At most
+`POLYGLOT_SYNTAX_MAX_MERGES` (2) slices are joined; `POLYGLOT_SYNTAX=0` turns it off. `POLYGLOT_SPACY_MODELS`
+(`en=en_core_web_sm`) names the models; add `id=...` to use a trained parser for another language.
+
+- `GET /api/syntax` says what each language has; `POST /api/syntax` with `{"text": "...", "lang": "en"}` returns the tokens,
+  tags, dependencies, chunks, entities, key terms and the verdict (it needs the access token like other POSTs).
+- `GET /api/entities?room=NAME` lists the names and key terms of a room, by count. A name found there that your
+  glossary does not yet protect is a candidate to add to it.
+- `polyglot_syntax_holds_total{room,outcome}` counts held, merged and flushed fragments.
+
+**Measured** (`python -m eval.syntax_eval completeness|mt`, FLEURS test transcripts without final punctuation; rules
+were written on sentences whose id ends 0-6, the numbers below are on those ending 7-9, ~100 sentences per language):
+
+| Does it notice a break? (3 random cuts per sentence) | English, lists | English, lists + parse | Indonesian | Malay | Vietnamese | Tagalog |
+|---|---|---|---|---|---|---|
+| Finished sentences wrongly flagged | 1.0% | 2.9% | 0.0% | 1.0% | 0.0% | 0.0% |
+| Random cuts flagged | 37.8% | 41.3% | 21.8% | 24.9% | 14.4% | 34.9% |
+
+(With the sentence-final punctuation kept, no finished sentence is flagged anywhere. A random cut often lands on a
+clause boundary, where there is nothing to notice, so "cuts flagged" is a floor on recall, not recall.)
+
+| Does holding help translation? chrF++ against FLEURS, English cut at a random word, LibreTranslate | Indonesian | Malay | Vietnamese | Tagalog | Thai |
+|---|---|---|---|---|---|
+| Today (each part on its own) | 62.1 | 49.6 | 50.8 | 58.6 | 35.1 |
+| Hold when the lists + parse say unfinished | 62.6 | 50.5 | 51.9 | 59.6 | 35.5 |
+| Change (95% bootstrap interval) | +0.55 (-0.07, +1.15) | +0.88 (+0.28, +1.56) | +1.05 (+0.22, +1.88) | +1.03 (+0.18, +1.95) | +0.34 (-0.67, +1.47) |
+| Never cut (the most holding could give) | 63.7 | 51.4 | 52.3 | 60.8 | 35.1 |
+
+The gain is real but modest, and not uniform: for Malay, Vietnamese and Tagalog the interval excludes zero, for
+Indonesian it only just reaches it, and for Thai there is no detectable gain (even the uncut sentence is no better).
+Among the cuts it holds (about 44%), 50-66% of sentences improve and 24-39% get worse. **The dependency parse adds
+little over the word lists** (+0.07 to +0.39 chrF in four languages, -0.06 in Indonesian; every interval includes
+zero except Thai's, +0.09 (0.01, 0.29)), so most of the benefit comes from the lists; the parse is what also provides lemmas, chunks and
+names. Random cuts overstate the share of mid-clause breaks (real pauses favour clause boundaries), the engine is
+LibreTranslate rather than Gemini, and live latency (a held caption appears one slice later) was not measured end to
+end. Raw numbers: `results/syntax_completeness.json`, `results/syntax_mt.json`.
 
 ## Speech-to-text: voice activity and invented fragments
 

@@ -196,8 +196,8 @@ class RoomTests(RuntimeTestCase):
 
     def test_the_number_of_rooms_is_capped(self):
         runtime = self.runtime(POLYGLOT_MAX_ROOMS="3")
-        runtime.room("a")
-        runtime.room("b")
+        runtime.room("a").record_original("a~1", "said in a", "en")     # rooms in use: none can give way
+        runtime.room("b").record_original("b~1", "said in b", "en")
         with self.assertRaisesRegex(ValueError, "already has 3 rooms"):
             runtime.room("c")
         runtime.room("a")                                      # existing rooms still work
@@ -448,7 +448,7 @@ class RoomHttpTests(HttpTestCase):
 
     def test_one_room_too_many_is_refused_politely(self):
         for name in ("r1", "r2", "r3", "r4"):
-            self.runtime.room(name)
+            self.runtime.room(name).record_original(f"{name}~1", "in use", "en")   # so none can give way
         status, body = self.call("/api/captions?room=r5", {"text": "x", "source_lang": "en"})
         self.assertEqual(status, 400)
         self.assertIn("rooms", body["error"])

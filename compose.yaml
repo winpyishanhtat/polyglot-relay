@@ -200,9 +200,18 @@ services:
       POLYGLOT_HISTORY_FILE: ${POLYGLOT_HISTORY_FILE:-}
       POLYGLOT_ACCESS_TOKEN: ${POLYGLOT_ACCESS_TOKEN:-}
       POLYGLOT_VIEW_TOKEN: ${POLYGLOT_VIEW_TOKEN:-}
+      POLYGLOT_ALLOWED_ORIGINS: ${POLYGLOT_ALLOWED_ORIGINS:-}
+      POLYGLOT_MAX_CONNECTIONS: ${POLYGLOT_MAX_CONNECTIONS:-}
+      POLYGLOT_MAX_EVENT_STREAMS: ${POLYGLOT_MAX_EVENT_STREAMS:-}
+      POLYGLOT_HTTP_TIMEOUT: ${POLYGLOT_HTTP_TIMEOUT:-}
       # Rooms, push updates and translation context (see README).
       POLYGLOT_MAX_ROOMS: ${POLYGLOT_MAX_ROOMS:-}
       POLYGLOT_CONTEXT_SENTENCES: ${POLYGLOT_CONTEXT_SENTENCES:-}
+      # Syntactic analysis of live speech (README, "Syntactic analysis").
+      POLYGLOT_SYNTAX: ${POLYGLOT_SYNTAX:-}
+      POLYGLOT_SYNTAX_HOLD_SECONDS: ${POLYGLOT_SYNTAX_HOLD_SECONDS:-}
+      POLYGLOT_SYNTAX_MAX_MERGES: ${POLYGLOT_SYNTAX_MAX_MERGES:-}
+      POLYGLOT_SPACY_MODELS: ${POLYGLOT_SPACY_MODELS:-}
       POLYGLOT_HISTORY_DB_ROWS: ${POLYGLOT_HISTORY_DB_ROWS:-}
       # Words while the speaker is still talking (costs a transcription every couple of seconds).
       POLYGLOT_INTERIM: ${POLYGLOT_INTERIM:-}
@@ -212,8 +221,9 @@ services:
       POLYGLOT_TTS_DAILY_LIMIT: ${POLYGLOT_TTS_DAILY_LIMIT:-}
     # Host port 8000, not 8080: 8080 is commonly already bound by other
     # local software (e.g. another web server) on Windows/Docker Desktop
-    # hosts. The container's internal port stays 8080.
-    ports: ["8000:8080"]
+    # hosts. The container's internal port stays 8080. Published on 127.0.0.1 only, like every other port:
+    # set POLYGLOT_UI_BIND=0.0.0.0 (and a POLYGLOT_ACCESS_TOKEN) to let other devices on the network in.
+    ports: ["${POLYGLOT_UI_BIND:-127.0.0.1}:8000:8080"]
     # Whisper downloads its model weights on first use (~140MB for "base")
     # rather than at build time - without this volume, recreating the
     # container (a rebuild, `up --build`, etc.) would silently re-download

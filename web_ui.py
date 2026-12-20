@@ -16,13 +16,14 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import history as caption_history
+import linguistics
 import metrics
 import tts
 from common import config
@@ -45,6 +46,9 @@ MAX_LIVE_SLICE_BYTES = 2 * 1024 * 1024
 # carrying on from the last event it saw; a keep-alive comment goes out when nothing has happened for a while.
 EVENTS_MAX_SECONDS = 300.0
 EVENTS_KEEPALIVE_SECONDS = 15.0
+# Connections that would otherwise hold a server thread for ever: a request whose headers or body stop arriving
+# is dropped after this many seconds of silence, and there are ceilings on open connections and push streams.
+HTTP_TIMEOUT_SECONDS = float(os.getenv("POLYGLOT_HTTP_TIMEOUT") or "30")
 # Slices waiting for the transcriber. Deliberately small: in a live session a
 # caption that arrives half a minute late is worse than a skipped slice.
 LIVE_QUEUE_SLICES = 3
@@ -138,6 +142,36 @@ ROOM_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 ROOM_SEPARATOR = "~"
 
 
+def syntax_hold_seconds() -> float:
+    """How long after a live slice was received it may wait for the one that continues it
+    (POLYGLOT_SYNTAX_HOLD_SECONDS). The next slice is received at most one maximum slice length later (8 s by
+    default), so the default is that plus two seconds; the clock starts when the audio arrived, not when its
+    transcript came back, which depends on how busy the transcriber is."""
+    default = live_slicing_settings()["max_ms"] / 1000 + 2
+    return max(0.0, float(os.getenv("POLYGLOT_SYNTAX_HOLD_SECONDS") or default))
+
+
+def syntax_max_merges() -> int:
+    """How many slices may be joined into one caption (POLYGLOT_SYNTAX_MAX_MERGES); past it the text goes out as is."""
+    return max(0, int(os.getenv("POLYGLOT_SYNTAX_MAX_MERGES") or "2"))
+
+
+def max_connections() -> int:
+    """Simultaneous connections the dashboard serves; past it a new one is closed at once."""
+    return max(10, int(os.getenv("POLYGLOT_MAX_CONNECTIONS") or "400"))
+
+
+def max_event_streams() -> int:
+    """Simultaneous push streams (/api/events); past it a browser is told to retry a little later."""
+    return max(1, int(os.getenv("POLYGLOT_MAX_EVENT_STREAMS") or "200"))
+
+
+def allowed_origins() -> set[str]:
+    """Extra browser origins allowed to make changes (POLYGLOT_ALLOWED_ORIGINS, comma-separated), for a reverse
+    proxy that rewrites the Host header. The dashboard's own origin is always allowed."""
+    return {o.strip().rstrip("/").lower() for o in (os.getenv("POLYGLOT_ALLOWED_ORIGINS") or "").split(",") if o.strip()}
+
+
 def max_rooms() -> int:
     return max(1, int(os.getenv("POLYGLOT_MAX_ROOMS") or "20"))
 
@@ -202,6 +236,10 @@ class DashboardState:
         # can ask for what it missed (Last-Event-ID) instead of reloading everything.
         self.feed: deque[tuple[int, str, Any]] = deque(maxlen=self.FEED_EVENTS)
         self.feed_seq = 0
+        self.streams = 0                       # browsers on this room's push stream right now
+        # Names (people, places, organisations) and key terms the speakers used, counted: glossary candidates.
+        self.names: Counter[tuple[str, str]] = Counter()
+        self.terms: Counter[str] = Counter()
         self._feed_changed = threading.Condition(self._lock)
         # Optional: keep the history on disk so a restart does not lose it (POLYGLOT_HISTORY_FILE, SQLite).
         if store is _STORE_FROM_ENV:
@@ -358,11 +396,35 @@ class DashboardState:
             self.event(f"{lang.upper()} listener {'connected' if connected else 'reconnecting'}",
                        "success" if connected else "warning")
 
+    def note_language(self, names: list[tuple[str, str]], terms: list[str]) -> None:
+        with self._lock:
+            self.names.update(names)
+            self.terms.update(terms)
+            for counter in (self.names, self.terms):
+                if len(counter) > 400:                 # keep the commonest
+                    for key, _ in counter.most_common()[300:]:
+                        del counter[key]
+
+    def entities_report(self, limit: int = 50) -> dict[str, Any]:
+        with self._lock:
+            return {"room": self.room,
+                    "names": [{"text": text, "label": label, "count": count}
+                              for (text, label), count in self.names.most_common(limit)],
+                    "terms": [{"term": term, "count": count} for term, count in self.terms.most_common(limit)]}
+
+    def reclaimable(self) -> bool:
+        """Nothing would be lost by forgetting this room: no history, no captions on screen, no work in flight
+        and nobody watching it. Read without the lock (the room lock is never taken under the rooms lock)."""
+        return (not self.history and not any(self.captions.values()) and self.pending <= 0 and self.streams <= 0
+                and self.media.get("status") != "transcribing" and self.room != DEFAULT_ROOM)
+
     def clear(self) -> None:
         with self._lock:
             for captions in self.captions.values():
                 captions.clear()
             self.history.clear()
+            self.names.clear()
+            self.terms.clear()
             if self._store:
                 self._store.wipe(self.room)
             self.publish("clear", {})
@@ -410,6 +472,10 @@ class DashboardRuntime:
         self._live_started: dict[int, float] = {}
         self._live_late: set[int] = set()
         self._live_rooms: dict[int, str] = {}      # which room each live slice belongs to
+        self._live_received: dict[int, float] = {}  # when each slice was received (monotonic), for the syntax hold
+        # A live slice that stopped mid-clause, waiting for the next one: room -> (text, language, give-up time,
+        # slices already joined). Touched only under _live_lock.
+        self._held: dict[str, tuple[str, str | None, float, int]] = {}
         self._interim_lock = threading.Lock()       # one interim transcription at a time; extras are skipped
         self.producer = TranscriptProducer()
         self._media_lock = threading.Lock()
@@ -424,7 +490,13 @@ class DashboardRuntime:
                 if not create:
                     raise ValueError(f"There is no room called {name!r}")
                 if len(self.rooms) >= max_rooms():
-                    raise ValueError(f"The relay already has {max_rooms()} rooms; reuse one or raise POLYGLOT_MAX_ROOMS")
+                    # Only rooms with something in them count against the limit: merely looking at a room name
+                    # creates it, so empty rooms nobody is watching give their place to a new one, oldest first.
+                    spare = next((n for n, s in sorted(self.rooms.items(), key=lambda item: item[1].started_at)
+                                  if s.reclaimable()), None)
+                    if spare is None:
+                        raise ValueError(f"The relay already has {max_rooms()} rooms; reuse one or raise POLYGLOT_MAX_ROOMS")
+                    del self.rooms[spare]
                 state = DashboardState(name, self.store)
                 for lang, worker in (self.rooms[DEFAULT_ROOM].workers.items() if DEFAULT_ROOM in self.rooms else ()):
                     state.workers[lang] = dict(worker)
@@ -452,6 +524,8 @@ class DashboardRuntime:
         self.start_live_workers()
         if os.getenv("POLYGLOT_PRELOAD_WHISPER", "1") != "0":
             threading.Thread(target=self._preload_whisper, name="whisper-preload", daemon=True).start()
+        if linguistics.enabled():
+            threading.Thread(target=linguistics.preload, name="syntax-preload", daemon=True).start()
         self.state.event("Dashboard connected to the relay network", "success")
 
     def _preload_whisper(self) -> None:
@@ -610,6 +684,7 @@ class DashboardRuntime:
                 state.event("Live transcription is behind; a slice was skipped", "warning")
                 raise LiveBacklogError("Transcriber is behind; slice skipped") from None
             self._live_rooms[self._live_seq] = state.room
+            self._live_received[self._live_seq] = time.monotonic()
             self._live_seq += 1  # only consumed by slices that were actually queued
         with state._lock:
             state.live["queued"] = self.live_queue.qsize()
@@ -682,16 +757,75 @@ class DashboardRuntime:
             self._live_done[seq] = results
         self._live_release()
 
+    def _after_hold(self, state: DashboardState, results: list[tuple[str, str | None]],
+                    received: float | None = None) -> list[tuple[str, str | None]]:
+        """What of a released slice goes on to translation now. A slice whose last words stop mid-clause ("we will
+        meet at the") is held back and joined to the front of the room's next slice, because translating half a
+        clause gives a wrong caption in every language. Nothing is held for long: see _flush_stale_holds.
+        Caller holds _live_lock."""
+        if not linguistics.enabled():
+            return results
+        held = self._held.pop(state.room, None)
+        merges = 0
+        out: list[tuple[str, str | None]] = []
+        if held:
+            text, lang, deadline, merges = held
+            if not results:                                  # a silent slice: still waiting
+                self._held[state.room] = held
+                return results
+            if results[0][1] == lang:
+                results = [(f"{text} {results[0][0]}", lang)] + results[1:]
+                merges += 1
+                metrics.REGISTRY.inc("polyglot_syntax_holds_total", room=state.room, outcome="merged")
+            else:                                            # the speaker changed language: send the old part alone
+                out.append((text, lang))
+                merges = 0
+                metrics.REGISTRY.inc("polyglot_syntax_holds_total", room=state.room, outcome="flushed")
+        if results and merges < syntax_max_merges():
+            last_text, last_lang = results[-1]
+            finished, why = linguistics.completeness(last_text, last_lang)
+            if not finished:
+                anchor = received if received is not None else time.monotonic()
+                self._held[state.room] = (last_text, last_lang, anchor + syntax_hold_seconds(), merges)
+                metrics.REGISTRY.inc("polyglot_syntax_holds_total", room=state.room, outcome="held")
+                state.event(f"Waiting for the rest of the sentence ({why})")
+                results = results[:-1]
+        return out + results
+
+    def forget_held(self, room: str) -> None:
+        """Drop a fragment waiting for its continuation (when the room is cleared, it must not come back)."""
+        with self._live_lock:
+            self._held.pop(room, None)
+
+    def _flush_stale_holds(self) -> None:
+        """Send a held fragment as it is once its wait is over (the speaker really did stop there). Never while a
+        later slice of the same room is still being transcribed: that may be the continuation. (A slice stuck for
+        too long is skipped by _live_release, which ends that wait too.) Caller holds _live_lock."""
+        now = time.monotonic()
+        pending_rooms = set(self._live_rooms.values())
+        for room, (text, lang, deadline, _) in list(self._held.items()):
+            if now < deadline or room in pending_rooms:
+                continue
+            del self._held[room]
+            state = self._room_or_main(room)
+            metrics.REGISTRY.inc("polyglot_syntax_holds_total", room=state.room, outcome="flushed")
+            try:
+                self.submit(text, lang, **_room_arg(state.room))
+            except ValueError as exc:
+                state.event(f"Live caption not sent: {exc}", "warning")
+
     def _live_release(self) -> None:
         """Hand finished slices to the pipeline strictly in arrival order.
         Caller holds _live_lock."""
+        self._flush_stale_holds()
         while True:
             head = self._live_next
             if head in self._live_done:
                 self._live_next += 1
                 state = self._room_or_main(self._live_rooms.pop(head, DEFAULT_ROOM))
                 submitted = 0
-                for text, lang in self._live_done.pop(head):
+                received = self._live_received.pop(head, None)
+                for text, lang in self._after_hold(state, self._live_done.pop(head), received):
                     try:
                         self.submit(text, lang, **_room_arg(state.room))
                         submitted += 1
@@ -706,6 +840,7 @@ class DashboardRuntime:
                 # Later slices are waiting on this one and it has taken too
                 # long: skip it (a gap) so live captions keep flowing.
                 self._live_started.pop(head)
+                self._live_received.pop(head, None)
                 self._live_late.add(head)
                 self._live_next += 1
                 state = self._room_or_main(self._live_rooms.pop(head, DEFAULT_ROOM))
@@ -735,6 +870,7 @@ class DashboardRuntime:
                 if state.room != DEFAULT_ROOM:
                     chunk_id = f"{state.room}{ROOM_SEPARATOR}{chunk_id}"
                 state.record_original(chunk_id, text, source_lang)
+                self._note_language(state, text, source_lang)
                 if source_lang in config.LANGUAGES:
                     state.add_caption({"lang": source_lang, "chunk_id": chunk_id,
                         "text": text, "translation_backend": "passthrough", "worker_id": "source"})
@@ -751,6 +887,17 @@ class DashboardRuntime:
                 with state._lock:
                     state.pending = max(0, state.pending - 1)
                 self.outbox.task_done()
+
+    def _note_language(self, state: DashboardState, text: str, lang: str | None) -> None:
+        """Count the names and key terms in what was said; a parser problem never stops a caption."""
+        if not linguistics.enabled() or lang not in linguistics.SPACED:
+            return
+        try:
+            analysis = linguistics.analyse(text, lang)
+            found = {(e.text.strip(), e.label) for e in linguistics.names(analysis) if e.text.strip()}
+            state.note_language(sorted(found), linguistics.keywords(analysis))
+        except Exception as exc:
+            LOG.warning("Syntactic analysis failed: %s", exc)
 
     def _context_for(self, state: DashboardState, chunk_id: str) -> list[str] | None:
         """The sentences said just before this one in the same room, oldest first, so the translator can keep
@@ -960,6 +1107,9 @@ class DashboardRuntime:
 
 class DashboardHandler(BaseHTTPRequestHandler):
     runtime: DashboardRuntime
+    # Socket timeout for every read and write: a client that stops sending its headers or body (a
+    # "slowloris") loses its connection after this long instead of holding a thread for ever.
+    timeout = HTTP_TIMEOUT_SECONDS
     limiter = RequestRateLimiter()
     open_streams = 0
     _streams_lock = threading.Lock()
@@ -985,10 +1135,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0"))
+        if length < 0:
+            raise ValueError("Invalid Content-Length")     # rfile.read(-1) would read until the client stops
         if length > 10_000:
             self._discard_body()
             raise ValueError("Request is too large")
-        return json.loads(self.rfile.read(length) or b"{}")
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("The request body must be a JSON object")
+        return body
 
     def _discard_body(self, limit: int = 1_000_000) -> None:
         """Read (and drop) up to `limit` bytes of the request body before refusing it.
@@ -1155,15 +1310,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except ValueError:
             last = state.feed_seq
         self.close_connection = True
+        server = self.server if isinstance(self.server, DashboardServer) else None   # the ceiling is per server
+        with DashboardHandler._streams_lock:
+            full = (server.event_streams if server else DashboardHandler.open_streams) >= max_event_streams()
+            if not full:
+                DashboardHandler.open_streams += 1
+                state.streams += 1
+                if server:
+                    server.event_streams += 1
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")          # tell a reverse proxy not to hold events back
         self._remember_viewer(getattr(self, "_cookie_to_set", None))
         self.end_headers()
+        if full:
+            # Too many streams already. A 200 that ends at once (not a 503, after which EventSource gives up
+            # for good) makes the browser try again after the retry delay; the page polls meanwhile.
+            with contextlib.suppress(OSError):
+                self.wfile.write(b"retry: 15000\nevent: busy\ndata: {}\n\n")
+            return
         deadline = time.monotonic() + EVENTS_MAX_SECONDS
-        with DashboardHandler._streams_lock:
-            DashboardHandler.open_streams += 1
         try:
             self.wfile.write(f"retry: 2000\nevent: hello\ndata: {json.dumps({'room': state.room, 'seq': last})}\n\n".encode("utf-8"))
             self.wfile.flush()
@@ -1181,6 +1348,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         finally:
             with DashboardHandler._streams_lock:
                 DashboardHandler.open_streams -= 1
+                state.streams -= 1
+                if server:
+                    server.event_streams -= 1
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
@@ -1202,6 +1372,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                "warn_when_left": tts.WARN_WHEN_LEFT})
         if parsed.path == "/api/rooms":
             return self._json({"rooms": self.runtime.room_list(), "max_rooms": max_rooms()})
+        if parsed.path == "/api/syntax":
+            return self._json(linguistics.describe())
+        if parsed.path == "/api/entities":
+            try:
+                return self._json(self._room_state().entities_report())
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         if parsed.path == "/api/events":
             try:
                 return self._events(self._room_state())
@@ -1266,9 +1443,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return True
         return bool(view_token()) and self._may_view()[0]
 
+    def _same_site(self) -> bool:
+        """Refuse changes another website makes from a visitor's browser (CSRF). Browsers send Origin with
+        every POST, so it must be this dashboard's own address (or one in POLYGLOT_ALLOWED_ORIGINS); with no
+        token set that is all that keeps a page elsewhere from posting captions or clearing a room. A request
+        without Origin is not from a web page (curl, the smoke test, the tests) and is let through to the
+        token check as before."""
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/").lower()
+        if not origin:
+            return self.headers.get("Sec-Fetch-Site", "").lower() not in ("cross-site", "same-site")
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host and origin in (f"http://{host}", f"https://{host}"):
+            return True
+        return origin in allowed_origins()
+
     def do_POST(self) -> None:  # noqa: N802
         self._cookie_to_set = None
         speak = urllib.parse.urlsplit(self.path).path == "/api/tts"
+        if not self._same_site():
+            self._discard_body()
+            return self._json({"error": "Changes must come from the dashboard's own page"}, HTTPStatus.FORBIDDEN)
         if not (self._may_speak() if speak else self._authorized()):
             self._discard_body()
             return self._json({"error": "Access token required"}, HTTPStatus.UNAUTHORIZED)
@@ -1310,11 +1504,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 data = self._raw_body(MAX_LIVE_SLICE_BYTES)
                 queued = self.runtime.enqueue_live_slice(data, source_lang, **room)
                 return self._json({"accepted": True, "queued": queued}, HTTPStatus.ACCEPTED)
+            if path == "/api/syntax":
+                body = self._body()
+                lang = str(body.get("lang") or "")
+                text = str(body.get("text", ""))[:500]
+                analysis = linguistics.analyse(text, lang)
+                return self._json({**analysis.as_dict(), "keywords": linguistics.keywords(analysis)})
             if path == "/api/demo":
                 self.runtime.run_demo(**room)
                 return self._json({"accepted": True, "count": len(DEMO_SENTENCES)}, HTTPStatus.ACCEPTED)
             if path == "/api/clear":
-                self._room_state().clear()
+                state = self._room_state()
+                self.runtime.forget_held(state.room)
+                state.clear()
                 return self._json({"cleared": True})
             self.send_error(HTTPStatus.NOT_FOUND)
         except LiveBacklogError as exc:
@@ -1344,6 +1546,49 @@ class DashboardHandler(BaseHTTPRequestHandler):
         LOG.debug("HTTP %s", format % args)
 
 
+class DashboardServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with a ceiling on simultaneous connections (POLYGLOT_MAX_CONNECTIONS): each one is a
+    thread, so without it a flood of connections exhausts memory. Past the ceiling a connection gets a 503 and
+    is closed at once."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.active = 0
+        self.refused = 0
+        self.event_streams = 0
+        self._active_lock = threading.Lock()
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        with self._active_lock:
+            full = self.active >= max_connections()
+            if full:
+                self.refused += 1
+            else:
+                self.active += 1
+        if full:
+            with contextlib.suppress(OSError):
+                request.settimeout(1.0)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 0\r\n"
+                                b"Connection: close\r\n\r\n")
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._release()
+
+    def _release(self) -> None:
+        with self._active_lock:
+            self.active -= 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
@@ -1354,7 +1599,10 @@ def main() -> None:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     runtime = DashboardRuntime()
     DashboardHandler.runtime = runtime
-    server = ThreadingHTTPServer((args.host, args.port), DashboardHandler)
+    server = DashboardServer((args.host, args.port), DashboardHandler)
+    if not access_token() and not view_token():
+        LOG.warning("No POLYGLOT_ACCESS_TOKEN or POLYGLOT_VIEW_TOKEN is set: anyone who can reach port %s can "
+                    "read, post and clear captions. Keep the port on 127.0.0.1 or set a token.", args.port)
     runtime.start()
     LOG.info("Dashboard ready at http://%s:%s", args.host, args.port)
     try:

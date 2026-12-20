@@ -1,0 +1,206 @@
+{
+  "split": "final",
+  "sentences": 101,
+  "engine": "LibreTranslate",
+  "targets": {
+    "id": {
+      "sentences": 93,
+      "chrf": {
+        "split": 62.1,
+        "hold_rules": 62.71,
+        "hold_parse": 62.64,
+        "whole": 63.65
+      },
+      "chrf_difference_95ci": {
+        "hold_parse_minus_split": [
+          0.55,
+          -0.07,
+          1.15
+        ],
+        "hold_rules_minus_split": [
+          0.61,
+          0.05,
+          1.15
+        ],
+        "hold_parse_minus_hold_rules": [
+          -0.06,
+          -0.33,
+          0.15
+        ],
+        "whole_minus_split": [
+          1.56,
+          0.46,
+          2.62
+        ]
+      },
+      "held_cuts_hold_parse": {
+        "cuts": 42,
+        "split": 62.46,
+        "whole": 63.71,
+        "sentences_improved_percent": 50.0,
+        "sentences_worse_percent": 23.8,
+        "median_chrf_change": 0.13
+      }
+    },
+    "ms": {
+      "sentences": 95,
+      "chrf": {
+        "split": 49.64,
+        "hold_rules": 50.32,
+        "hold_parse": 50.52,
+        "whole": 51.39
+      },
+      "chrf_difference_95ci": {
+        "hold_parse_minus_split": [
+          0.88,
+          0.28,
+          1.56
+        ],
+        "hold_rules_minus_split": [
+          0.68,
+          0.14,
+          1.32
+        ],
+        "hold_parse_minus_hold_rules": [
+          0.2,
+          -0.01,
+          0.5
+        ],
+        "whole_minus_split": [
+          1.75,
+          0.54,
+          2.93
+        ]
+      },
+      "held_cuts_hold_parse": {
+        "cuts": 41,
+        "split": 47.46,
+        "whole": 49.62,
+        "sentences_improved_percent": 58.5,
+        "sentences_worse_percent": 36.6,
+        "median_chrf_change": 0.51
+      }
+    },
+    "vi": {
+      "sentences": 100,
+      "chrf": {
+        "split": 50.8,
+        "hold_rules": 51.79,
+        "hold_parse": 51.85,
+        "whole": 52.25
+      },
+      "chrf_difference_95ci": {
+        "hold_parse_minus_split": [
+          1.05,
+          0.22,
+          1.88
+        ],
+        "hold_rules_minus_split": [
+          0.99,
+          0.19,
+          1.79
+        ],
+        "hold_parse_minus_hold_rules": [
+          0.07,
+          -0.14,
+          0.38
+        ],
+        "whole_minus_split": [
+          1.45,
+          -0.17,
+          2.93
+        ]
+      },
+      "held_cuts_hold_parse": {
+        "cuts": 43,
+        "split": 50.09,
+        "whole": 52.64,
+        "sentences_improved_percent": 65.1,
+        "sentences_worse_percent": 34.9,
+        "median_chrf_change": 2.28
+      }
+    },
+    "tl": {
+      "sentences": 101,
+      "chrf": {
+        "split": 58.56,
+        "hold_rules": 59.2,
+        "hold_parse": 59.59,
+        "whole": 60.8
+      },
+      "chrf_difference_95ci": {
+        "hold_parse_minus_split": [
+          1.03,
+          0.18,
+          1.95
+        ],
+        "hold_rules_minus_split": [
+          0.64,
+          -0.12,
+          1.39
+        ],
+        "hold_parse_minus_hold_rules": [
+          0.39,
+          -0.02,
+          0.99
+        ],
+        "whole_minus_split": [
+          2.24,
+          1.14,
+          3.37
+        ]
+      },
+      "held_cuts_hold_parse": {
+        "cuts": 44,
+        "split": 59.4,
+        "whole": 61.83,
+        "sentences_improved_percent": 65.9,
+        "sentences_worse_percent": 34.1,
+        "median_chrf_change": 2.44
+      }
+    },
+    "th": {
+      "sentences": 100,
+      "chrf": {
+        "split": 35.12,
+        "hold_rules": 35.37,
+        "hold_parse": 35.46,
+        "whole": 35.11
+      },
+      "chrf_difference_95ci": {
+        "hold_parse_minus_split": [
+          0.34,
+          -0.67,
+          1.47
+        ],
+        "hold_rules_minus_split": [
+          0.25,
+          -0.76,
+          1.38
+        ],
+        "hold_parse_minus_hold_rules": [
+          0.09,
+          0.01,
+          0.29
+        ],
+        "whole_minus_split": [
+          -0.0,
+          -1.78,
+          1.73
+        ]
+      },
+      "held_cuts_hold_parse": {
+        "cuts": 44,
+        "split": 35.49,
+        "whole": 36.31,
+        "sentences_improved_percent": 61.4,
+        "sentences_worse_percent": 38.6,
+        "median_chrf_change": 1.0
+      }
+    }
+  },
+  "held_percent": {
+    "hold_rules": 39.6,
+    "hold_parse": 43.6
+  }
+}

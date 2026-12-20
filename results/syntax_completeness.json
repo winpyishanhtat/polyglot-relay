@@ -1,0 +1,117 @@
+{
+  "split": "final",
+  "cuts_per_sentence": 3,
+  "languages": {
+    "en": {
+      "sentences": 104,
+      "detectors": {
+        "lists": {
+          "false_alarm_percent_of_full_sentences": 1.0,
+          "false_alarms": [
+            "ow acidic or basic (alkaline) the chemical is <- ends with the AUX 'is'"
+          ],
+          "flagged_percent_of_random_cuts": 37.8,
+          "why_flagged": {
+            "ends with the ADP": 53,
+            "ends with the DET": 44,
+            "ends with the CCONJ": 9,
+            "ends with the AUX": 6,
+            "ends with the SCONJ": 6
+          }
+        },
+        "lists_and_parse": {
+          "false_alarm_percent_of_full_sentences": 2.9,
+          "false_alarms": [
+            "ow acidic or basic (alkaline) the chemical is <- ends with the AUX 'is'",
+            "th between the two pools with each generation <- no verb yet",
+            " the most ambitious and successful to succeed <- a subordinate clause with no main clause yet"
+          ],
+          "flagged_percent_of_random_cuts": 41.3,
+          "why_flagged": {
+            "ends with the ADP": 43,
+            "ends with the DET": 35,
+            "ends with the AUX": 17,
+            "ends with the CCONJ": 14,
+            "no verb yet": 12,
+            "a subordinate clause with no main clause yet": 4,
+            "ends with the SCONJ": 4
+          }
+        }
+      },
+      "false_alarm_percent_with_final_punctuation": 0.0
+    },
+    "id": {
+      "sentences": 95,
+      "detectors": {
+        "lists": {
+          "false_alarm_percent_of_full_sentences": 0.0,
+          "false_alarms": [],
+          "flagged_percent_of_random_cuts": 21.8,
+          "why_flagged": {
+            "ends with the ADP": 33,
+            "ends with the SCONJ": 14,
+            "ends with the CCONJ": 9,
+            "ends with the AUX": 5,
+            "ends with the DET": 1
+          }
+        }
+      },
+      "false_alarm_percent_with_final_punctuation": 0.0
+    },
+    "ms": {
+      "sentences": 99,
+      "detectors": {
+        "lists": {
+          "false_alarm_percent_of_full_sentences": 1.0,
+          "false_alarms": [
+            "ien jika ia ada jalur besi pada bahagian atas <- ends with the ADP 'atas'"
+          ],
+          "flagged_percent_of_random_cuts": 24.9,
+          "why_flagged": {
+            "ends with the ADP": 30,
+            "ends with the SCONJ": 19,
+            "ends with the AUX": 16,
+            "ends with the CCONJ": 9
+          }
+        }
+      },
+      "false_alarm_percent_with_final_punctuation": 0.0
+    },
+    "vi": {
+      "sentences": 104,
+      "detectors": {
+        "lists": {
+          "false_alarm_percent_of_full_sentences": 0.0,
+          "false_alarms": [],
+          "flagged_percent_of_random_cuts": 14.4,
+          "why_flagged": {
+            "ends with the ADP": 24,
+            "ends with the DET": 8,
+            "ends with the CCONJ": 8,
+            "ends with the SCONJ": 4,
+            "ends with the AUX": 1
+          }
+        }
+      },
+      "false_alarm_percent_with_final_punctuation": 0.0
+    },
+    "tl": {
+      "sentences": 105,
+      "detectors": {
+        "lists": {
+          "false_alarm_percent_of_full_sentences": 0.0,
+          "false_alarms": [],
+          "flagged_percent_of_random_cuts": 34.9,
+          "why_flagged": {
+            "ends with the ADP": 56,
+            "ends with the DET": 31,
+            "ends with the AUX": 12,
+            "ends with the CCONJ": 9,
+            "ends with the SCONJ": 2
+          }
+        }
+      },
+      "false_alarm_percent_with_final_punctuation": 0.0
+    }
+  }
+}
