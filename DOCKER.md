@@ -12,7 +12,7 @@ Run the entire project with one command:
 docker compose up --build
 ```
 
-This starts two brokers, ten translator workers (2 for English, 1 each
+This starts three brokers, ten translator workers (2 for English, 1 each
 for the other 8 ASEAN languages), and the web dashboard (which maintains its own
 live listener connection for every language).
 Open [http://localhost:8000](http://localhost:8000) to use the visual control
@@ -53,17 +53,18 @@ docker compose ps
 
 The `console` profile adds the three terminal listeners used by the command-line
 tests below. The dashboard remains available at `http://localhost:8000`. Wait
-until both brokers and the UI show `healthy`. The automatic console demo is
+until all three brokers and the UI show `healthy`. The automatic console demo is
 optional and can be enabled with `docker compose --profile demo up --build`.
 
 Inspect election and registrations:
 
 ```powershell
-docker compose logs broker-1 broker-2
+docker compose logs broker-1 broker-2 broker-3
 docker compose logs worker-en-1 worker-en-2 worker-th worker-my
 ```
 
-Broker 2 normally becomes leader because it has the higher Bully ID.
+Broker 3 normally becomes leader because it has the highest Bully ID (with `POLYGLOT_BROKER_COUNT=3`, the
+Compose default); brokers 1 and 2 are standbys.
 
 ## 4. Send captions through the cluster
 
@@ -90,14 +91,15 @@ deliberately tests routing rather than translation quality. The same pattern
 holds for all 9 registered languages (`common/config.py`'s `LANGUAGES`
 dict) — the dashboard at http://localhost:8000 shows all of them at once.
 
-## 5. Verify English round-robin routing
+## 5. Verify English load-balanced routing
 
 ```powershell
 docker compose logs --since 2m broker-1 broker-2 broker-3 | Select-String "Forwarded chunk.*to en worker"
 ```
 
-The chunks should alternate between the two English workers (each picks its own id, such as `en-3f9a1c2b`;
-the leader gives each job to the one with the fewest unfinished jobs). Any pool can be scaled the same way:
+The chunks should be shared between the two English workers (each picks its own id, such as `en-3f9a1c2b`).
+The leader gives each job to the worker with the fewest unfinished jobs and breaks ties in round-robin order,
+so they alternate when both are idle and a busier worker receives fewer. Any pool can be scaled the same way:
 `docker compose up -d --scale worker-th=3`, or automatically with `tools/autoscale.py` (see README).
 
 ## 6. Test a pooled worker failure
@@ -107,7 +109,7 @@ Stop one English worker:
 ```powershell
 docker compose stop worker-en-1
 "Caption after worker failure" | docker compose --profile tools run --rm -T stt
-docker compose logs --since 1m broker-1 broker-2 worker-en-2 listener-en
+docker compose logs --since 1m broker-1 broker-2 broker-3 worker-en-2 listener-en
 ```
 
 The surviving worker should receive the caption and the English listener should
@@ -115,7 +117,7 @@ continue. Rejoin the stopped worker dynamically:
 
 ```powershell
 docker compose start worker-en-1
-docker compose logs --since 30s worker-en-1 broker-1 broker-2
+docker compose logs --since 30s worker-en-1 broker-1 broker-2 broker-3
 ```
 
 ## 7. Test a single-language failure
@@ -123,7 +125,7 @@ docker compose logs --since 30s worker-en-1 broker-1 broker-2
 ```powershell
 docker compose stop worker-th
 "Thai worker is unavailable" | docker compose --profile tools run --rm -T stt
-docker compose logs --since 1m broker-1 broker-2 listener-en listener-my
+docker compose logs --since 1m broker-1 broker-2 broker-3 listener-en listener-my
 ```
 
 English and Burmese continue while Thai pauses. Restore it with:
@@ -134,17 +136,18 @@ docker compose start worker-th
 
 ## 8. Test leader failover
 
-Broker 2 is normally leader. Stop it and wait beyond the six-second heartbeat
-timeout:
+Broker 3 is normally leader. Stop it and wait beyond the heartbeat timeout (three
+missed 1 s heartbeats by default, so a new leader appears after roughly 3-5 s):
 
 ```powershell
-docker compose stop broker-2
+docker compose stop broker-3
 Start-Sleep -Seconds 8
-docker compose logs --since 30s broker-1
+docker compose logs --since 30s broker-1 broker-2
 ```
 
-Broker 1 should log `Leader heartbeat timeout` and `elected leader`. Confirm the
-workers reconnect and send another caption:
+The standbys should log `Leader heartbeat timeout`, and broker 2, the highest
+remaining ID, should log `elected leader`. Confirm the workers reconnect and send
+another caption:
 
 ```powershell
 docker compose logs --since 30s worker-en-1 worker-en-2 worker-th worker-my
@@ -152,12 +155,12 @@ docker compose logs --since 30s worker-en-1 worker-en-2 worker-th worker-my
 docker compose logs --since 1m listener-en listener-my
 ```
 
-Bring the higher-ID broker back:
+Bring the stopped broker back and read the logs to see it rejoin:
 
 ```powershell
-docker compose start broker-2
+docker compose start broker-3
 Start-Sleep -Seconds 4
-docker compose logs --since 30s broker-1 broker-2
+docker compose logs --since 30s broker-1 broker-2 broker-3
 ```
 
 ## 9. Run the evaluation tool in Docker

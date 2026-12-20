@@ -60,9 +60,10 @@ does not. Mock outputs are marked as mock, not presented as real translations.
    Whisper can work on window 2 while workers translate window 1. The server
    does not collect the whole file's transcript before starting translation.
 4. The leader publishes the source unchanged and sends the text to one worker
-   in each of the other eight pools. A per-language round-robin cursor selects
-   workers. English has two workers by default, so choose a non-English source
-   to demonstrate English translation load balancing.
+   in each of the other eight pools. In each pool it picks the worker with the
+   fewest outstanding jobs, breaking ties in round-robin order. English has two
+   workers by default, so choose a non-English source to demonstrate English
+   translation load balancing.
 5. Every worker has a FIFO translation queue and a separate socket-reading
    loop. Waiting for Gemini does not prevent heartbeats or result delivery.
 6. Before every Gemini text request, including retries, free-tier workers
@@ -86,8 +87,9 @@ Longer windows (up to 60 seconds) trade slower first results for fewer requests.
 ## Watching distributed behavior
 
 - **Broker replicas:** live leader/standby/offline roles, with the leader's
-  registered-worker count. A standby is an election peer, not a durable copy
-  of a replicated message log.
+  registered-worker count. A standby mirrors the leader's in-flight and waiting
+  jobs, so a new leader can replay them; with the job journal (on by default in
+  Docker) or Raft mode, those jobs are also kept on disk.
 - **Translation pools:** every registered worker, heartbeat age, queued and
   active counts. Counts refer to retained broker history.
 - **Chunk journey:** source, sending, queued, processing, quota wait,
@@ -96,20 +98,23 @@ Longer windows (up to 60 seconds) trade slower first results for fewer requests.
 - **Captions:** numbered outputs with backend labels. Mock mode is explicitly
   distinguished from real Gemini translation.
 
-Test broker failover (broker 2 is normally the leader):
+Test broker failover (the Docker stack has three brokers; broker 3, the highest
+ID, is normally the leader):
 
 ```powershell
-docker compose -f compose.yaml -f compose.real.yaml stop broker-2
-# Watch broker 1 become leader, then submit a new text chunk.
-docker compose -f compose.yaml -f compose.real.yaml start broker-2
+docker compose -f compose.yaml -f compose.real.yaml stop broker-3
+# Watch broker 2 become leader, then submit a new text chunk.
+docker compose -f compose.yaml -f compose.real.yaml start broker-3
 ```
 
 To test worker failover, select a non-English source and stop `worker-en-1`.
 The surviving English worker handles new chunks. Restart the stopped worker to
-watch registration. Do not claim exactly-once delivery: an in-flight chunk can
-be lost during a broker/worker failure. Such work is marked interrupted when
-detected; resubmit the affected text. The original protocol has no durable
-queue, acknowledgement or automatic replay. Queues reject new work at the
+watch registration. Do not claim exactly-once delivery: delivery is
+at-least-once. The leader tracks each job until a worker answers and gives it to
+another worker if the first fails, standbys and the job journal let a new leader
+replay unfinished jobs, and a duplicate is ignored downstream. The dashboard can
+still mark a chunk interrupted when it sees the leader change; if no result
+arrives afterwards, resubmit the text. Queues reject new work at the
 configured implementation bound (100 active/pending dashboard chunks and
 100 queued chunks per worker) rather than accumulating indefinitely.
 

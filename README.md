@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Languages](https://img.shields.io/badge/languages-9%20ASEAN-e8a63c)
-![Tests](https://img.shields.io/badge/tests-65%20passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-1000%2B%20passing-2ea44f)
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 
 Built as a distributed-systems coursework project — leader election, replication, dynamic service registration, and load-balanced worker pools, not just an AI API wrapped in a pipeline.
@@ -32,13 +32,13 @@ Live multilingual communication — classrooms, community meetings, disaster bri
         ▼                ▼                    ▼                ▼
   EN worker pool     ASEAN worker pools (my, id, ms, th, vi,     ...9 pools total
   (2 instances,               tl, km, lo)                        one per language,
-   round-robin)                                                  independent & parallel
+   least-loaded)                                                independent & parallel
         │                                                          │
         ▼                                                          ▼
                      Dashboard (or any listener client) shows every live feed
 ```
 
-Two broker replicas run a real **Bully leader-election** protocol; translator workers **dynamically register** with whichever is currently leader — nothing is hardcoded, and a language's worker pool is **round-robin load-balanced** with zero-downtime failover at both levels. Full breakdown in [docs/DETAILS.md](docs/DETAILS.md).
+The diagram shows two brokers; the Docker stack runs **three** (two when you start brokers natively without `POLYGLOT_BROKER_COUNT`), and any one can lead. The broker replicas run a real **Bully leader-election** protocol (or Raft's, with `POLYGLOT_ELECTION=raft`); translator workers **dynamically register** with whichever is currently leader — nothing is hardcoded, and the leader gives each job to the **worker with the fewest outstanding jobs** in that language's pool (ties in round-robin order), with failover at both levels. Full breakdown in [docs/DETAILS.md](docs/DETAILS.md).
 
 ## Features
 
@@ -476,7 +476,10 @@ image (it has Whisper and ffmpeg) and only two Whisper containers at a time: fiv
 default 3.5 GB. `python -m eval.summarize_results --results results/` merges the per-language files
 into one table.
 
-`asr` reports character and word error rate, empty outputs, seconds per clip and real-time factor;
+`asr` reports character and word error rate, empty outputs, seconds per clip and real-time factor. Word error
+rate is meaningless for Burmese, Thai, Khmer and Lao (no spaces between words), so the summary shows "n/a" for
+them and their character error rate is the number to use; the small `eval/evaluate.py` benchmark does the same when a pair
+carries a `"lang"` field.
 `mt` reports chrF++ against the human English translation. Both give 95% bootstrap intervals, and
 a clip that produced nothing scores as a total miss. chrF++ matches sacrebleu to 1e-14.
 To measure whether translation context or a glossary helps, run `mt` twice, with and without

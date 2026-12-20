@@ -12,9 +12,9 @@ import argparse
 import json
 import pathlib
 
+from eval.evaluate import UNSPACED   # my, th, km, lo: no spaces between words, so word error rate means nothing
+
 LANGUAGE_ORDER = ["en", "my", "id", "ms", "th", "vi", "tl", "km", "lo"]
-# Scripts written without spaces between words: word error rate is not meaningful for them.
-UNSPACED = {"my", "th", "km", "lo"}
 
 
 def _load(results: pathlib.Path, prefix: str, lang: str) -> dict | None:

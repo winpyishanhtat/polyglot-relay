@@ -14,12 +14,35 @@ def edit_distance(reference: list[str], hypothesis: list[str]) -> int:
         previous = current
     return previous[-1]
 
+# Scripts written without spaces between words. Splitting on whitespace gives "words" that are really
+# phrases, so a word error rate over them means nothing; score these by character error rate instead.
+UNSPACED = frozenset({"my", "th", "km", "lo"})
+
+def _unspaced(pair: dict[str, str]) -> bool:
+    return str(pair.get("lang", "")).lower() in UNSPACED
+
 def wer(pairs: Iterable[dict[str, str]]) -> float:
+    """Word error rate over the pairs that are written with spaces. A pair may carry an optional
+    "lang"; one in an unspaced language (Burmese, Thai, Khmer, Lao) is left out, see cer()."""
     errors = words = 0
     for pair in pairs:
+        if _unspaced(pair):
+            continue
         reference, hypothesis = pair["reference"].lower().split(), pair["hypothesis"].lower().split()
         errors += edit_distance(reference, hypothesis); words += len(reference)
     return errors / words if words else 0.0
+
+def cer(pairs: Iterable[dict[str, str]]) -> dict[str, float]:
+    """Character error rate per language for the unspaced-language pairs (spaces ignored, as is usual)."""
+    errors: dict[str, int] = collections.defaultdict(int)
+    chars: dict[str, int] = collections.defaultdict(int)
+    for pair in pairs:
+        if not _unspaced(pair):
+            continue
+        lang = str(pair["lang"]).lower()
+        reference, hypothesis = "".join(pair["reference"].lower().split()), "".join(pair["hypothesis"].lower().split())
+        errors[lang] += edit_distance(list(reference), list(hypothesis)); chars[lang] += len(reference)
+    return {lang: errors[lang] / chars[lang] if chars[lang] else 0.0 for lang in sorted(chars)}
 
 def _tokens(text: str) -> list[str]:
     spaced = text.strip().split()
@@ -54,9 +77,14 @@ def parse_timings(path: pathlib.Path | None) -> dict:
 
 def evaluate(benchmark_path: pathlib.Path, scenario_log: pathlib.Path | None = None) -> dict:
     data = json.loads(benchmark_path.read_text(encoding="utf-8"))
-    return {"wer": round(wer(data.get("transcription", [])), 6),
-            "bleu": {lang: round(corpus_bleu(pairs), 3) for lang, pairs in data.get("translation", {}).items()},
-            "failure_recovery": parse_timings(scenario_log)}
+    transcription = data.get("transcription", [])
+    result = {"wer": round(wer(transcription), 6),
+              "bleu": {lang: round(corpus_bleu(pairs), 3) for lang, pairs in data.get("translation", {}).items()},
+              "failure_recovery": parse_timings(scenario_log)}
+    unspaced_cer = cer(transcription)
+    if unspaced_cer:    # only present when the benchmark has Burmese/Thai/Khmer/Lao transcriptions
+        result["cer"] = {lang: round(value, 6) for lang, value in unspaced_cer.items()}
+    return result
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
