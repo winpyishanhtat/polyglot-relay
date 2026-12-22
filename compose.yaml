@@ -55,8 +55,8 @@ services:
       context: .
       target: mock
     command: ["python", "broker.py", "--id", "1"]
-    # Loopback only: the broker protocol has no authentication. Anyone who can reach it can
-    # register as a worker and write captions on every viewer's screen.
+    # Loopback only: without POLYGLOT_CLUSTER_SECRET the broker protocol has no authentication, and
+    # anyone who can reach it can register as a worker and write captions on every viewer's screen.
     ports: ["127.0.0.1:7001:7001"]
     volumes: ["broker-data:/data"]          # job journal and election state, one file per broker
     healthcheck:

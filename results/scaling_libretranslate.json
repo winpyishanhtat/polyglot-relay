@@ -1,0 +1,241 @@
+{
+  "setup": {
+    "backend": "libretranslate",
+    "service_time": 0.5,
+    "trials": 1,
+    "languages": [
+      "id",
+      "ms",
+      "th",
+      "vi",
+      "tl"
+    ],
+    "brokers": 3,
+    "cpus": 16,
+    "platform": "Windows-10-10.0.26300-SP0",
+    "python": "3.11.0",
+    "date": "2026-12-21",
+    "trials_planned": 3,
+    "stopped_early": true
+  },
+  "summary": [
+    {
+      "phase": "0.15/s",
+      "workers": 1,
+      "trials": 1,
+      "sent": 14,
+      "missing": 0,
+      "refused": 0,
+      "completed_per_second": {
+        "median": 0.16,
+        "low": 0.16,
+        "high": 0.16
+      },
+      "delay_median": {
+        "median": 3.17,
+        "low": 3.17,
+        "high": 3.17
+      },
+      "delay_p95": {
+        "median": 4.43,
+        "low": 4.43,
+        "high": 4.43
+      }
+    },
+    {
+      "phase": "0.15/s",
+      "workers": 2,
+      "trials": 1,
+      "sent": 14,
+      "missing": 0,
+      "refused": 0,
+      "completed_per_second": {
+        "median": 0.15,
+        "low": 0.15,
+        "high": 0.15
+      },
+      "delay_median": {
+        "median": 3.46,
+        "low": 3.46,
+        "high": 3.46
+      },
+      "delay_p95": {
+        "median": 4.1,
+        "low": 4.1,
+        "high": 4.1
+      }
+    },
+    {
+      "phase": "0.15/s",
+      "workers": 4,
+      "trials": 1,
+      "sent": 14,
+      "missing": 0,
+      "refused": 0,
+      "completed_per_second": {
+        "median": 0.16,
+        "low": 0.16,
+        "high": 0.16
+      },
+      "delay_median": {
+        "median": 4.53,
+        "low": 4.53,
+        "high": 4.53
+      },
+      "delay_p95": {
+        "median": 7.46,
+        "low": 7.46,
+        "high": 7.46
+      }
+    },
+    {
+      "phase": "saturation",
+      "workers": 1,
+      "trials": 1,
+      "sent": 20,
+      "missing": 0,
+      "refused": 0,
+      "completed_per_second": {
+        "median": 0.37,
+        "low": 0.37,
+        "high": 0.37
+      },
+      "delay_median": {
+        "median": 29.17,
+        "low": 29.17,
+        "high": 29.17
+      },
+      "delay_p95": {
+        "median": 50.68,
+        "low": 50.68,
+        "high": 50.68
+      }
+    },
+    {
+      "phase": "saturation",
+      "workers": 2,
+      "trials": 1,
+      "sent": 20,
+      "missing": 0,
+      "refused": 0,
+      "completed_per_second": {
+        "median": 0.43,
+        "low": 0.43,
+        "high": 0.43
+      },
+      "delay_median": {
+        "median": 26.07,
+        "low": 26.07,
+        "high": 26.07
+      },
+      "delay_p95": {
+        "median": 44.95,
+        "low": 44.95,
+        "high": 44.95
+      }
+    },
+    {
+      "phase": "saturation",
+      "workers": 4,
+      "trials": 1,
+      "sent": 20,
+      "missing": 0,
+      "refused": 0,
+      "completed_per_second": {
+        "median": 0.29,
+        "low": 0.29,
+        "high": 0.29
+      },
+      "delay_median": {
+        "median": 40.43,
+        "low": 40.43,
+        "high": 40.43
+      },
+      "delay_p95": {
+        "median": 65.62,
+        "low": 65.62,
+        "high": 65.62
+      }
+    }
+  ],
+  "runs": [
+    {
+      "trial": 1,
+      "workers": 1,
+      "phase": "saturation",
+      "sent": 20,
+      "refused": 0,
+      "complete": 20,
+      "missing": 0,
+      "offered_per_second": 29.99,
+      "completed_per_second": 0.37,
+      "delay_median": 29.17084240913391,
+      "delay_p95": 50.683494567871094
+    },
+    {
+      "trial": 1,
+      "workers": 1,
+      "phase": "0.15/s",
+      "sent": 14,
+      "refused": 0,
+      "complete": 14,
+      "missing": 0,
+      "offered_per_second": 0.15,
+      "completed_per_second": 0.16,
+      "delay_median": 3.1742310523986816,
+      "delay_p95": 4.42510986328125
+    },
+    {
+      "trial": 1,
+      "workers": 2,
+      "phase": "saturation",
+      "sent": 20,
+      "refused": 0,
+      "complete": 20,
+      "missing": 0,
+      "offered_per_second": 29.97,
+      "completed_per_second": 0.43,
+      "delay_median": 26.070133686065674,
+      "delay_p95": 44.951459646224976
+    },
+    {
+      "trial": 1,
+      "workers": 2,
+      "phase": "0.15/s",
+      "sent": 14,
+      "refused": 0,
+      "complete": 14,
+      "missing": 0,
+      "offered_per_second": 0.15,
+      "completed_per_second": 0.15,
+      "delay_median": 3.4577064514160156,
+      "delay_p95": 4.098902702331543
+    },
+    {
+      "trial": 1,
+      "workers": 4,
+      "phase": "saturation",
+      "sent": 20,
+      "refused": 0,
+      "complete": 20,
+      "missing": 0,
+      "offered_per_second": 29.98,
+      "completed_per_second": 0.29,
+      "delay_median": 40.42646551132202,
+      "delay_p95": 65.61890006065369
+    },
+    {
+      "trial": 1,
+      "workers": 4,
+      "phase": "0.15/s",
+      "sent": 14,
+      "refused": 0,
+      "complete": 14,
+      "missing": 0,
+      "offered_per_second": 0.15,
+      "completed_per_second": 0.16,
+      "delay_median": 4.533451557159424,
+      "delay_p95": 7.461485385894775
+    }
+  ]
+}
