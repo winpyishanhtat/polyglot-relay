@@ -19,6 +19,7 @@ from typing import Any
 
 import fragment_guard
 import voice_check
+from common import service_health
 from common import config
 from common.discovery import connect_to_leader
 from common.protocol import ProtocolError, decode_stream, encode
@@ -302,6 +303,7 @@ def _transcribe_window_via_gemini(window: Any, sample_rate: int, language: str) 
         or os.getenv("GOOGLE_API_KEY")
     )
     if not api_key:
+        service_health.observe(language, RuntimeError("No Gemini API key"))
         LOG.warning("No Gemini API key set; cannot transcribe a %s window", language)
         return None
     try:
@@ -323,6 +325,7 @@ def _transcribe_window_via_gemini(window: Any, sample_rate: int, language: str) 
             types.Part(inline_data=types.Blob(data=wav_bytes, mime_type="audio/wav")),
         ])]
     except Exception as exc:
+        service_health.observe(language, exc)
         LOG.warning("Gemini transcription unavailable for %s (%s)", language, exc)
         return None
 
@@ -330,12 +333,14 @@ def _transcribe_window_via_gemini(window: Any, sample_rate: int, language: str) 
     for attempt in range(retries + 1):
         try:
             resp = client.models.generate_content(model=model, contents=contents)
+            service_health.observe(language)
             return (resp.text or "").strip()
         except Exception as exc:
             suggested = _suggested_retry_delay(exc)
             hopeless = (_is_daily_quota_exhausted(exc) or not _is_retryable(exc)
                         or (suggested is not None and suggested > _GEMINI_STT_MAX_BACKOFF))
             if attempt == retries or hopeless:
+                service_health.observe(language, exc)
                 LOG.warning("Gemini transcription failed for %s window (%s)", language, exc)
                 return None
             delay = min(1.0 * 2 ** attempt + random.uniform(0, 1.0), _GEMINI_STT_MAX_BACKOFF)

@@ -254,10 +254,14 @@ function renderNetwork(data) {
       members.length > 0,
       { group: lang.group, channelNo: channelNo(index) },
     );
+    const readiness = data.ai_readiness?.translation?.[lang.code];
+    const ai = document.createElement("small");
+    ai.textContent = `Translation service: ${readiness?.status || "untested"} — ${readiness?.detail || "No recent result"}`;
+    node.append(ai);
     for (const member of members) {
       const detail = document.createElement("small");
       const job = running.find(j => j.worker_id === member.worker_id);
-      detail.textContent = `${member.worker_id} · ${job ? STATE_LABELS[job.status] : "Ready"} · ♥ ${member.heartbeat_age}s`;
+      detail.textContent = `${member.worker_id} · ${job ? STATE_LABELS[job.status] : "Connected"} · ♥ ${member.heartbeat_age}s`;
       node.append(detail);
     }
     node.classList.toggle("working", running.length > 0);
@@ -266,7 +270,7 @@ function renderNetwork(data) {
       card.classList.toggle("connected", worker.connected);
       card.classList.toggle("source-channel", lang.code === $("#source-lang").value);
       card.querySelector(".live-tag").textContent = running.length ? STATE_LABELS[running[0].status]
-        : lang.code === $("#source-lang").value ? "Source" : worker.connected ? "Ready" : "Offline";
+        : lang.code === $("#source-lang").value ? "Source" : worker.connected ? "Connected" : "Offline";
     }
     return node;
   }));
@@ -287,12 +291,23 @@ function renderNetwork(data) {
 }
 
 function renderChunks(data) {
+  let readiness = document.querySelector("#ai-readiness");
+  if (!readiness) {
+    readiness = document.createElement("p"); readiness.id = "ai-readiness";
+    readiness.setAttribute("role", "status");
+    (document.querySelector(".network-section") || $("#media-progress")).append(readiness);
+  }
+  const speech = data.ai_readiness?.transcription?.[$("#source-lang").value];
+  readiness.textContent = speech ? `Speech AI: ${speech.status} — ${speech.detail}${speech.whisper_fallback ? " Local Whisper fallback supported." : ""}` : "Speech AI: select a source language to see readiness.";
   const chunks = data.chunks || [];
   const targets = chunks.flatMap(c => Object.values(c.targets));
   const done = targets.filter(t => t.status === "completed" || t.status === "source").length;
   const failed = targets.filter(t => ["failed", "unavailable", "interrupted"].includes(t.status)).length;
   $("#translation-progress").textContent = `${chunks.length} chunk${chunks.length === 1 ? "" : "s"} · ${done}/${targets.length} translations done${failed ? ` · ${failed} need attention` : ""}`;
   const media = data.media || {status: "idle"};
+  if (window.updateJourney) window.updateJourney({...data, recording: liveActive || (mediaRecorder && mediaRecorder.state === "recording")});
+  $("#media-progress").hidden = media.status !== "failed";
+
   const live = data.live || {};
   $("#media-progress").textContent = liveActive ? `Live: ${live.slices || 0} slice${live.slices === 1 ? "" : "s"} transcribed · ${live.chunks || 0} caption${live.chunks === 1 ? "" : "s"} sent${live.dropped ? ` · ${live.dropped} skipped (transcriber behind)` : ""}${live.unrecognized ? ` · ${live.unrecognized} not recognised (gap)` : ""}${live.late ? ` · ${live.late} too slow (gap)` : ""}`
     : media.status === "transcribing" ? `Transcribing file… ${media.chunks} speech chunks sent so far. Earlier chunks are already in the pools.`
@@ -312,12 +327,26 @@ function renderChunks(data) {
     const title = document.createElement("th"); title.scope = "row";
     const label = document.createElement("strong"); label.textContent = `#${chunk.number} · ${LANG_BY_CODE[chunk.source_lang]?.name || "Auto"}`;
     const text = document.createElement("small"); text.textContent = chunk.text; title.append(label, text); row.append(title);
+    if (Object.values(chunk.targets).some(t => t.status === "failed")) {
+      const retry = document.createElement("button"); retry.type = "button";
+      retry.textContent = "Retry failed translations";
+      retry.addEventListener("click", async () => {
+        retry.disabled = true;
+        try { await post("/api/captions/retry", {chunk_id: chunk.chunk_id}); retry.textContent = "Retry queued"; }
+        catch (error) { showToast(error.message); retry.disabled = false; }
+      });
+      title.append(retry);
+    }
     for (const lang of LANGS) {
       const cell = document.createElement("td"); const state = chunk.targets[lang.code] || {status: "queued"};
       const badge = document.createElement("span"); badge.className = `chunk-state state-${state.status}`;
       badge.textContent = STATE_LABELS[state.status] || state.status;
       badge.title = [state.worker_id, state.detail].filter(Boolean).join(" · ");
-      cell.append(badge); row.append(cell);
+      cell.append(badge);
+      if (state.status === "failed" && state.detail) {
+        const reason = document.createElement("small"); reason.textContent = state.detail; cell.append(reason);
+      }
+      row.append(cell);
     }
     return row;
   }));
@@ -435,7 +464,7 @@ function setComposerBusy(busy, statusText) {
   $("#live-mode").disabled = busy;
   $("#demo-button").disabled = busy;
   document.querySelector(".file-button").classList.toggle("is-disabled", busy);
-  $("#composer-status").textContent = statusText || "Upload a file or record to send a caption";
+  $("#composer-status").textContent = statusText || "";
 }
 
 async function postAudio(blob, sourceLang, label) {
@@ -516,7 +545,7 @@ async function startRecording() {
   $("#audio-file-input").disabled = true;
   $("#include-video").disabled = true;
   $("#demo-button").disabled = true;
-  $("#composer-status").textContent = "Recording… press Stop to transcribe and translate in chunks";
+  $("#composer-status").textContent = "Recording…";
 
   const preview = $("#record-preview");
   if (includeVideo) {
@@ -713,7 +742,7 @@ async function startLive() {
   if (liveInterimWanted) liveInterimTimer = setInterval(sendInterim, INTERIM_EVERY_MS);
 
   for (const id of ["#source-lang", "#audio-file-input", "#include-video", "#live-mode", "#demo-button"]) $(id).disabled = true;
-  $("#composer-status").textContent = "Live - speak now; captions follow each pause in your speech";
+  $("#composer-status").textContent = "Live";
   recordStartedAt = Date.now();
   $("#record-timer").hidden = false;
   updateRecordTimer();

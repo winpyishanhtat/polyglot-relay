@@ -20,6 +20,7 @@ import uuid
 from collections import OrderedDict, deque
 from typing import Any
 
+from common import service_health
 from common import config
 from common import tls
 import glossary
@@ -30,7 +31,7 @@ LOG = logging.getLogger("polyglot.worker")
 # A listener that connects is sent the captions finished in this many seconds before it arrived.
 LISTENER_REPLAY_SECONDS = max(0.0, float(os.getenv("POLYGLOT_LISTENER_REPLAY_SECONDS") or "30"))
 
-_RETRYABLE_STATUS = {429, 500, 503}
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 # Confirmed permanently absent from Argos Translate's catalog (the engine
 # behind LibreTranslate) - not a per-deployment config choice that might
@@ -48,6 +49,9 @@ def _is_retryable(exc: Exception) -> bool:
     "Server disconnected without sending a response"), which is a generic
     transient network blip rather than anything Gemini-specific and is
     just as worth a retry as an explicit 503."""
+    failure = service_health.classify(exc)
+    if failure["error_code"] != "unknown":
+        return failure["retryable"]
     code = getattr(exc, "code", None)
     if isinstance(code, int) and code in _RETRYABLE_STATUS:
         return True
@@ -597,10 +601,12 @@ class TranslatorWorker:
     def _accept_chunk(self, broker: socket.socket, message: dict) -> None:
         chunk_id = str(message["chunk_id"])
         with self._dedupe_lock:
-            if chunk_id in self._queued_ids:
+            # A result can be cached before the worker loop clears queued_ids.
+            # Replays in that interval must receive the completed result.
+            stored = self._finished.get(chunk_id)
+            if stored is None and chunk_id in self._queued_ids:
                 LOG.info("Ignoring chunk %s: already queued or being translated", chunk_id)
                 return
-            stored = self._finished.get(chunk_id)
             if stored is None:
                 self._queued_ids.add(chunk_id)
         if stored is not None:
@@ -631,9 +637,9 @@ class TranslatorWorker:
                 self._work.task_done()
 
     def _process_chunk(self, broker: socket.socket, message: dict) -> None:
-        def report(status, detail=""):
+        def report(status, detail="", **error):
             self._send_broker(broker, {"type": "chunk_status", "chunk_id": message["chunk_id"],
-                "lang": self.lang, "worker_id": self.worker_id, "status": status, "detail": detail})
+                "lang": self.lang, "worker_id": self.worker_id, "status": status, "detail": detail, **error})
         self.translator.report_status = report
         try:
             report("processing")
@@ -659,8 +665,7 @@ class TranslatorWorker:
             LOG.error("Translation failed for chunk %s: %s", message.get("chunk_id"), exc)
             self.failed_count += 1
             try:
-                detail = "Gemini daily quota exhausted" if _is_daily_quota_exhausted(exc) else "Translation failed; inspect worker logs"
-                report("failed", detail)
+                report("failed", **service_health.classify(exc))
             except OSError:
                 pass
 

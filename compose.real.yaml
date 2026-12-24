@@ -29,7 +29,7 @@ x-gemini-worker: &gemini-worker
     target: translate
   environment:
     GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY to your Google AI Studio API key}
-    GEMINI_TIER: ${GEMINI_TIER:-free}
+    GEMINI_TIER: ${GEMINI_TIER:-paid}
     TRANSLATION_BACKEND: gemini
     GEMINI_TEXT_MODEL: ${GEMINI_TEXT_MODEL:-}
     GEMINI_LIVE_MODEL: ${GEMINI_LIVE_MODEL:-gemini-3.5-live-translate-preview}
@@ -38,7 +38,8 @@ x-gemini-worker: &gemini-worker
 services:
   ui:
     environment:
-      GEMINI_TIER: ${GEMINI_TIER:-free}
+      GEMINI_TIER: ${GEMINI_TIER:-paid}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
       GEMINI_RATE_LIMIT_PER_MINUTE: ${GEMINI_RATE_LIMIT_PER_MINUTE:-5}
       POLYGLOT_FILE_CHUNK_SECONDS: ${POLYGLOT_FILE_CHUNK_SECONDS:-15}
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-}

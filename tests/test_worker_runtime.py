@@ -503,7 +503,8 @@ class WorkerProcessTests(unittest.TestCase):
                 status = self.next("chunk_status")
                 failed = status if status["status"] == "failed" else None
         self.assertEqual(failed["chunk_id"], "c2")
-        self.assertIn("inspect worker logs", failed["detail"])
+        self.assertEqual(failed["error_code"], "unknown")
+        self.assertIn("Inspect server logs", failed["detail"])
 
     def test_a_daily_quota_failure_says_so(self):
         worker = self.start_worker("th")
@@ -514,7 +515,9 @@ class WorkerProcessTests(unittest.TestCase):
             while time.monotonic() < deadline and not failed:
                 status = self.next("chunk_status")
                 failed = status if status["status"] == "failed" else None
-        self.assertEqual(failed["detail"], "Gemini daily quota exhausted")
+        self.assertEqual(failed["error_code"], "daily_quota")
+        self.assertFalse(failed["retryable"])
+        self.assertIn("quota reset", failed["detail"])
 
     def test_chunk_fields_reach_the_translator(self):
         worker = self.start_worker("th")

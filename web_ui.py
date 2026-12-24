@@ -26,6 +26,7 @@ import history as caption_history
 import linguistics
 import metrics
 import tts
+from common import service_health
 from common import config
 from common import netutil
 from common.discovery import discover_worker
@@ -633,7 +634,8 @@ class DashboardRuntime:
                                  "unavailable; those parts are missing", "warning")
             if not count:
                 if gaps:
-                    raise ValueError("Gemini transcription was unavailable, so no speech could be recognised; try again")
+                    detail = service_health.observations().get(source_lang, {}).get("detail", "Gemini transcription unavailable; check service readiness and server logs.")
+                    raise ValueError(detail)
                 raise ValueError("No speech detected in the uploaded audio")
             return count, detected_summary
         except SystemExit as exc:
@@ -719,10 +721,11 @@ class DashboardRuntime:
         for index in range(count or LIVE_WORKERS):
             threading.Thread(target=self._live_loop, name=f"live-transcriber-{index}", daemon=True).start()
 
-    def _live_gap(self) -> None:
+    def _live_gap(self, source_lang=None) -> None:
         with self.state._lock:
             self.state.live["unrecognized"] += 1
-        self.state.event("A live slice could not be transcribed (Gemini unavailable); expect a gap", "warning")
+        detail = service_health.observations().get(source_lang, {}).get("detail", "Gemini unavailable")
+        self.state.event(f"A live slice could not be transcribed ({detail}); expect a gap", "warning")
 
     def _live_loop(self) -> None:
         while not self.stop_event.is_set():
@@ -738,7 +741,7 @@ class DashboardRuntime:
                 self.state.live["queued"] = self.live_queue.qsize()
             results: list[tuple[str, str | None]] = []
             try:
-                results = list(self._transcribe_blob(data, source_lang, self._live_gap))
+                results = list(self._transcribe_blob(data, source_lang, lambda: self._live_gap(source_lang)))
             except (Exception, SystemExit) as exc:
                 LOG.warning("Live slice failed: %s", exc)
                 self.state.event(f"Live slice failed: {exc}", "error")
@@ -850,6 +853,27 @@ class DashboardRuntime:
             else:
                 return
 
+    def retry_failed(self, chunk_id: str, room: str = DEFAULT_ROOM) -> list[str]:
+        state = self.room(room)
+        with state._lock:
+            chunk = state.chunks.get(chunk_id)
+            if not chunk:
+                raise ValueError("Caption is no longer available in this room")
+            targets = [lang for lang, value in chunk["targets"].items()
+                       if value["status"] == "failed"]
+            if not targets:
+                raise ValueError("No failed translations to retry")
+            try:
+                self.outbox.put_nowait((chunk["text"], chunk["source_lang"], state.room,
+                                       chunk_id, targets))
+            except queue.Full:
+                raise ValueError("Caption queue is full; retry later") from None
+            now = time.time()
+            for lang in targets:
+                chunk["targets"][lang] = {"status": "retrying", "retry_requested_at": now}
+            state.pending += 1
+            return targets
+
     def run_demo(self, room: str = DEFAULT_ROOM) -> None:
         state = self.room(room)
         for sentence in DEMO_SENTENCES:
@@ -866,6 +890,10 @@ class DashboardRuntime:
             sequence += 1
             state = self._room_or_main(rest[0]) if rest else self.state
             try:
+                if len(rest) > 1:
+                    chunk_id, targets = rest[1:3]
+                    self.producer.send(text, chunk_id, source_lang=source_lang, targets=targets)
+                    continue
                 chunk_id = f"ui-{int(time.time() * 1000)}-{sequence}"
                 if state.room != DEFAULT_ROOM:
                     chunk_id = f"{state.room}{ROOM_SEPARATOR}{chunk_id}"
@@ -883,6 +911,10 @@ class DashboardRuntime:
             except Exception as exc:
                 LOG.exception("Caption submission failed")
                 state.event(f"Caption failed: {exc}", "error")
+                if len(rest) > 1:
+                    with state._lock:
+                        for lang in rest[2]:
+                            state.chunks[rest[1]]["targets"][lang] = {"status": "failed", **service_health.classify(exc)}
             finally:
                 with state._lock:
                     state.pending = max(0, state.pending - 1)
@@ -1042,9 +1074,29 @@ class DashboardRuntime:
                     chunk = each.chunks.get(job["chunk_id"])
                     if chunk and job["lang"] in chunk["targets"]:
                         current = chunk["targets"][job["lang"]]
-                        if current["status"] not in ("completed", "source"):
+                        if current["status"] not in ("completed", "source") and job.get("updated_at", 0) >= current.get("retry_requested_at", 0):
                             chunk["targets"][job["lang"]] = dict(job)
         snapshot = state.snapshot()
+        snapshot["ai_readiness"] = {"transcription": {}, "translation": {}}
+        observed = service_health.observations()
+        for lang in config.TARGET_LANGUAGES:
+            key = os.getenv(f"GEMINI_API_KEY_{lang.upper()}") or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+            speech = observed.get(lang, {"status": "untested", "detail": "No recent Gemini transcription request."})
+            if not key:
+                speech = {"status": "blocked", **service_health.classify(RuntimeError("No Gemini API key"))}
+            elif time.time() - speech.get("checked_at", time.time()) > 300:
+                speech = {**speech, "status": "stale"}
+            snapshot["ai_readiness"]["transcription"][lang] = {**speech, "whisper_fallback": lang not in PIVOT_SOURCES}
+            jobs = [j for j in (leader or {}).get("jobs", []) if j["lang"] == lang and j["status"] in ("completed", "failed")]
+            latest = max(jobs, key=lambda j: j.get("updated_at", 0), default=None)
+            result = {"status": "untested", "detail": "No recent translation result."}
+            if latest:
+                result = {"status": "available" if latest["status"] == "completed" else "blocked",
+                          "detail": "Last translation succeeded." if latest["status"] == "completed" else latest.get("detail", "Translation failed."),
+                          "checked_at": latest.get("updated_at", 0)}
+                if time.time() - result["checked_at"] > 300:
+                    result["status"] = "stale"
+            snapshot["ai_readiness"]["translation"][lang] = result
         snapshot["room"] = state.room
         snapshot["brokers"] = brokers
         snapshot["settings"] = {"tier": os.getenv("GEMINI_TIER", "free"),
@@ -1414,7 +1466,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                  "/live_slicer.js": ("live_slicer.js", "text/javascript; charset=utf-8"),
                  "/speech.js": ("speech.js", "text/javascript; charset=utf-8"),
                  "/listen.js": ("listen.js", "text/javascript; charset=utf-8"),
-                 "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                 "/layout.js": ("layout.js", "text/javascript; charset=utf-8")}
         if route not in files:
             return self.send_error(HTTPStatus.NOT_FOUND)
         filename, content_type = files[route]
@@ -1482,6 +1535,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._speak()
             path = urllib.parse.urlsplit(self.path).path
             room = self._room_kwargs()
+            if path == "/api/captions/retry":
+                body = self._body()
+                targets = self.runtime.retry_failed(str(body.get("chunk_id", "")), **room)
+                return self._json({"accepted": True, "targets": targets}, HTTPStatus.ACCEPTED)
             if path == "/api/captions":
                 body = self._body()
                 self.runtime.submit(str(body.get("text", "")), body.get("source_lang") or None, **room)

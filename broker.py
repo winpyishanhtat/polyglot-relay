@@ -522,7 +522,7 @@ class Broker:
                 LOG.info("Ignoring a stale failure report from %s: chunk %s now belongs to %s", worker.worker_id, key[0], entry["worker_id"])
                 return
             detail = str(message.get("detail", ""))
-            if entry and entry["attempts"] < MAX_ATTEMPTS and "quota" not in detail.lower():
+            if entry and entry["attempts"] < MAX_ATTEMPTS and message.get("retryable", True) and "quota" not in detail.lower():
                 excluded = set(entry["excluded"]) | {worker.worker_id}
                 with self._jobs_lock:
                     worker.assigned.pop(key[0], None)
@@ -732,7 +732,7 @@ class Broker:
         with self._jobs_lock:
             row = self.jobs.setdefault(key, {"chunk_id": key[0], "lang": key[1]})
             row.update(status=status, updated_at=time.time())
-            for field_name in ("worker_id", "detail"):
+            for field_name in ("worker_id", "detail", "error_code", "retryable"):
                 if field_name in message:
                     row[field_name] = message[field_name]
             while len(self.jobs) > MAX_JOBS_REMEMBERED:

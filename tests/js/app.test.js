@@ -288,6 +288,24 @@ test("chunk progress counts finished and troubled translations", async () => {
   assert.match(get("#translation-progress").textContent, /2 chunks · 15\/18 translations done · 3 need attention/);
 });
 
+test("failed translation shows its cause and offers a retry", async () => {
+  const { sandbox, get } = await booted();
+  sandbox.renderChunks({ chunks: [{ chunk_id: "one", number: 1, source_lang: "en", text: "hello",
+    targets: {my: {status: "failed", detail: "Provider rejected the API key."}} }], media: {status: "idle"} });
+  const row = get("#chunk-table tbody").children[0];
+  assert.match(row.allText(), /Provider rejected the API key/);
+  const retry = row.children[0].children.find(e => e.tagName === "BUTTON");
+  assert.equal(retry.textContent, "Retry failed translations");
+});
+
+test("speech readiness is separate from caption progress", async () => {
+  const { sandbox, get } = await booted();
+  get("#source-lang").value = "my";
+  sandbox.renderChunks({chunks: [], media: {status: "idle"}, ai_readiness: {
+    transcription: {my: {status: "blocked", detail: "Missing key", whisper_fallback: false}}}});
+  assert.match(get("#ai-readiness").textContent, /Speech AI: blocked.*Missing key/);
+});
+
 test("chunk progress uses the singular for one chunk and hides the attention note", async () => {
   const { sandbox, get } = await booted();
   sandbox.renderChunks({ chunks: [{ number: 1, source_lang: "en", text: "a",

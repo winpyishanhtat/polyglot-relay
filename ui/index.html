@@ -41,14 +41,13 @@
 
         <div id="composer" class="composer panel">
           <div class="panel-heading">
-            <div><h2>Start a translation</h2></div>
+            <div><p class="composer-eyebrow">YOUR WORDS, CONNECTED</p><h2>Start a translation</h2></div>
             <span id="queue-count" class="queue-count">Queue clear</span>
           </div>
 
           <div class="upload-row">
-            <label class="button secondary file-button" for="audio-file-input">Upload MP3 / audio / video</label>
+            <label class="button secondary file-button" for="audio-file-input"><span class="upload-symbol" aria-hidden="true">↑</span><span><strong>Upload a file</strong><small>Choose audio or video</small></span><span class="upload-browse" aria-hidden="true">Browse</span></label>
             <input class="sr-only" type="file" id="audio-file-input" accept="audio/*,video/*">
-            <span class="upload-hint">Up to 25 MB · Audio or video → translated text captions</span>
           </div>
 
           <div class="record-row">
@@ -71,7 +70,7 @@
           <div class="source-row">
             <label for="source-lang">Speaking in</label>
             <select id="source-lang" aria-label="Spoken source language"></select>
-            <span class="source-hint" id="source-hint">Select the language spoken in this clip.</span>
+            <span class="source-hint" id="source-hint" hidden></span>
           </div>
           <form id="text-form">
             <label for="caption-text">Or try a short text chunk</label>
@@ -79,7 +78,7 @@
             <button class="button primary" type="submit">Translate into all 9 languages →</button>
           </form>
           <div class="composer-footer">
-            <span id="composer-status">Upload a file or record to send a caption</span>
+            <span id="composer-status" role="status"></span>
             <div class="actions">
               <button id="demo-button" class="button secondary" type="button">Run demo</button>
             </div>
@@ -128,15 +127,14 @@
           <div><h2 id="history-title">History</h2></div>
           <span id="history-count" class="muted">Loading…</span>
         </div>
-        <p class="history-intro">Everything said and translated stays here, even after it scrolls off the live captions. Pick a time frame, choose which languages to read, and export it.</p>
         <div class="history-controls">
-          <label for="history-range">Show</label>
+          <label for="history-range">Time range</label>
           <select id="history-range" aria-label="Time frame"></select>
           <span id="history-custom" class="history-custom" hidden>
             <label for="history-from">from</label><input type="datetime-local" id="history-from" step="1">
             <label for="history-to">to</label><input type="datetime-local" id="history-to" step="1">
           </span>
-          <input type="search" id="history-search" placeholder="Search spoken or translated text" aria-label="Search the history" maxlength="200">
+          <input type="search" id="history-search" placeholder="Search captions…" aria-label="Search the history" maxlength="200">
           <label class="history-follow"><input type="checkbox" id="history-follow" checked> Follow live</label>
         </div>
         <div class="history-lang-row">
@@ -145,13 +143,15 @@
           <button type="button" id="history-all" class="text-button">All</button>
           <button type="button" id="history-none" class="text-button">Original only</button>
         </div>
-        <div class="history-export">
-          <span class="group-label">Export this view</span>
+        <details class="history-downloads">
+          <summary>Export</summary>
+          <div class="history-export">
           <button type="button" class="button secondary" data-export="txt">Text</button>
-          <button type="button" class="button secondary" data-export="csv">Spreadsheet (CSV)</button>
-          <button type="button" class="button secondary" data-export="srt">Subtitles (SRT)</button>
+          <button type="button" class="button secondary" data-export="csv">CSV</button>
+          <button type="button" class="button secondary" data-export="srt">Subtitles</button>
           <button type="button" class="button secondary" data-export="json">JSON</button>
         </div>
+        </details>
         <div id="history-list" class="history-list" role="log" aria-live="off" tabindex="0"><p class="empty">Nothing spoken yet.</p></div>
       </section>
 
@@ -169,5 +169,6 @@
     <script src="/live_slicer.js" defer></script>
     <script src="/speech.js" defer></script>
     <script src="/app.js" defer></script>
+    <script src="/layout.js" defer></script>
   </body>
 </html>
