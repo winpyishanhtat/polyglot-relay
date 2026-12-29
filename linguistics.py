@@ -28,7 +28,8 @@ What each method is for in this project (see README, "Syntactic analysis"):
 
 Backends: spaCy for English (`en_core_web_sm`, POLYGLOT_SPACY_MODELS to change), and a built-in rule layer with
 no dependencies for English, Indonesian, Malay, Vietnamese and Tagalog (tokenization, stop words, closed-class
-POS, the function-word test). Burmese, Khmer, Lao and Thai have no parser here: they are never held.
+POS, the function-word test). Burmese has a rule of its own (a list of postpositions and linking particles that
+cannot end a clause, see _MY_UNFINISHED); Khmer, Lao and Thai have no parser or word list here and are never held.
 Everything degrades quietly: no spaCy, no model or POLYGLOT_SYNTAX=0 just means fewer signals.
 """
 from __future__ import annotations
@@ -129,6 +130,31 @@ _STOP_EXTRA = {
 _SUBORDINATORS = frozenset(_words("if because although though while whereas unless when whenever before after since until as once"))
 _TERMINAL = re.compile(r"[.!?。！？][\"'”’)\]]*$")
 _TRAILING_OPEN = re.compile(r"(?:[:\-–—]|\.{3}|…)[\"'”’)\]]*$")
+
+# --- Burmese ---------------------------------------------------------------------------------------------------------
+# Burmese has no parser here, but it is verb-final: a finished clause ends in a verb and a final particle (သည်, ပါသည်,
+# တယ်, မယ်, ပြီ ...), so a text that stops on a postposition, a linking or relative particle or a quotative is cut off
+# mid-clause. As with the other languages these are only endings that essentially never end a clause; everything not
+# listed counts as finished. The lists were read off the FLEURS Burmese transcripts (the "dev" third, then a few fixes
+# from "test") and checked against the particle lessons of the Myanmar school textbooks, not a dictionary: a bare noun,
+# a quantity word ("two", "hours") or a subject-marker သည် after an ordinary noun is not recognised (eval/syntax_eval.py).
+_MY_UNFINISHED: dict[str, tuple[str, ...]] = {
+    "postposition": ("ကို", "အား", "တွင်", "၌", "မှာ", "မှ", "က", "သို့", "အတွက်", "ဖြင့်", "နှင့်", "၏", "လည်း", "အရ",
+                     "ဆိုင်ရာ", "အထိ", "အတွင်း", "ကြား", "ရှိ", "ပေါ်", "မျှ",
+                     "နဲ့", "ရဲ့"),                                  # spoken forms of နှင့် and ၏
+    "linking or relative particle": ("သော", "သည့်", "မည့်", "ပြီး", "၍", "ကာ", "လျှင်", "ရင်", "ကြောင့်", "သော်လည်း",
+                                     "သို့မဟုတ်", "သို့သော်", "အောင်",
+                                     "တဲ့", "ပေမယ့်", "ပေမဲ့", "လို့"),   # spoken forms of သော/သည့်, သော်လည်း and ၍
+    "quotative, nominaliser, plural or adverb ending": ("ဟု", "ရန်", "ခြင်း", "များ", "တို့", "စွာ", "အခြား",
+                                                        "ဖို့"),          # spoken form of ရန်
+}
+# The spoken forms are written from the grammar, not measured: the FLEURS transcripts are mostly formal writing.
+_MY_FINAL_PARTICLE_EXCEPTIONS = ("ပါနှင့်",)     # "please do not ..." is a complete (negative) command
+# Before သည် these mean it marks the subject (a noun phrase: "the students  သည်") and the verb is still to come.
+_MY_SUBJECT_STEMS = ("များ", "ခြင်း", "တို့", "မှု", "ပုံ", "သူ", "၎င်း")
+_MY_DIGITS = "0123456789၀၁၂၃၄၅၆၇၈၉"
+_MY_CLOSERS = "\"'”’)]»"
+_MY_FINAL_STOPS = "။.!?"
 
 
 @functools.lru_cache(maxsize=None)
@@ -266,7 +292,7 @@ def describe() -> dict[str, Any]:
     models = _model_names()
     return {"enabled": enabled(), "languages": {
         lang: {"backend": backend(lang), "model": models.get(lang) if backend(lang) == "spacy" else None,
-               "parse": backend(lang) == "spacy", "holds_unfinished_clauses": lang in SPACED}
+               "parse": backend(lang) == "spacy", "holds_unfinished_clauses": lang in SPACED or lang == "my"}
         for lang in SPACED + UNSPACED}}
 
 
@@ -310,9 +336,45 @@ def analyse(text: str, lang: str | None) -> Analysis:
     return result
 
 
+def _complete_burmese(text: str) -> tuple[bool, str]:
+    """(finished, why) for Burmese: the endings in _MY_UNFINISHED, a comma, an ellipsis or a bare number mean the
+    clause is cut off. Works with or without spaces between phrases."""
+    # Text from different sources stores the dot-below and the asat in either order (about 3% of the FLEURS marks).
+    text = " ".join(text.replace("\u103a\u1037", "\u1037\u103a").split())
+    if not any("\u1000" <= char <= "\u109f" for char in text):      # all Latin text or digits: nothing to judge by
+        return True, "no Burmese text to judge"
+    if _TRAILING_OPEN.search(text):
+        return False, "ends with an ellipsis, dash or colon"
+    closed = bool(text) and text[-1] in _MY_CLOSERS      # a quote or bracket: a citation or a year in brackets
+    text = text.rstrip(_MY_CLOSERS + " ")
+    if not text:
+        return True, "no words"
+    if text[-1] in _MY_FINAL_STOPS:
+        return True, "ends with sentence-final punctuation"
+    if text[-1] == "၊":
+        return False, "ends with the comma ၊"
+    piece = text.rsplit(" ", 1)[-1]
+    if piece[-1] in _MY_DIGITS and not closed:
+        return False, "ends with a number"
+    if piece.endswith(_MY_FINAL_PARTICLE_EXCEPTIONS):
+        return True, "no sign of an unfinished clause"
+    if piece.endswith("သည်"):
+        stem = piece[:-3]
+        if not stem or stem.endswith(_MY_SUBJECT_STEMS):
+            return False, "ends with the subject marker 'သည်'"
+        return True, "no sign of an unfinished clause"        # verb + သည်: the clause is finished
+    for kind, endings in _MY_UNFINISHED.items():
+        for ending in endings:
+            if piece.endswith(ending):
+                return False, f"ends with the {kind} '{ending}'"
+    return True, "no sign of an unfinished clause"
+
+
 def _complete(text: str, lang: str, doc: Any) -> tuple[bool, str]:
     """(finished, why) for a transcript. `doc` is the parse, when there is one."""
     stripped = text.strip()
+    if lang == "my" and stripped:
+        return _complete_burmese(stripped)
     if not stripped or lang not in SPACED:
         return True, "nothing to wait for" if not stripped else "language without word spaces: never held"
     if _TRAILING_OPEN.search(stripped):

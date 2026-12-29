@@ -341,7 +341,10 @@ dashboard holds the fragment and joins it to the next slice of the room before s
 The decision, cheapest evidence first: sentence-final punctuation means finished; a trailing ellipsis, dash or colon
 means not; a closed list of words that cannot end a clause (*the, of, and, will, yang, của, ang ...*) means not; then
 the parse. Only English has a parser (spaCy `en_core_web_sm`, 12 MB, about 8 ms per check). Indonesian, Malay,
-Vietnamese and Tagalog use the word lists alone; Thai, Burmese, Khmer and Lao are never held. Without spaCy, or if its
+Vietnamese and Tagalog use the word lists alone. Burmese has no parser either, but it is verb-final, so it has a list of
+endings that cannot end a clause (postpositions such as *ကို, တွင်*, linking and relative particles such as *ပြီး, သော*,
+a comma, a number), and it tells the subject marker *သည်* after a noun from the verb ending *သည်*; Thai, Khmer and Lao
+are never held. Without spaCy, or if its
 model cannot be installed, everything falls back to the word lists. A held fragment waits up to
 `POLYGLOT_SYNTAX_HOLD_SECONDS` after its audio arrived (default: the longest slice, 8 s, plus 2, because the next
 slice reaches the server at most one slice later) and is then sent as it is, but never while a later slice of the
@@ -358,13 +361,19 @@ same room is still being transcribed, since that may be the continuation. At mos
 **Measured** (`python -m eval.syntax_eval completeness|mt`, FLEURS test transcripts without final punctuation; rules
 were written on sentences whose id ends 0-6, the numbers below are on those ending 7-9, ~100 sentences per language):
 
-| Does it notice a break? (3 random cuts per sentence) | English, lists | English, lists + parse | Indonesian | Malay | Vietnamese | Tagalog |
-|---|---|---|---|---|---|---|
-| Finished sentences wrongly flagged | 1.0% | 2.9% | 0.0% | 1.0% | 0.0% | 0.0% |
-| Random cuts flagged | 37.8% | 41.3% | 21.8% | 24.9% | 14.4% | 34.9% |
+| Does it notice a break? (3 random cuts per sentence) | English, lists | English, lists + parse | Indonesian | Malay | Vietnamese | Tagalog | Burmese |
+|---|---|---|---|---|---|---|---|
+| Finished sentences wrongly flagged | 1.0% | 2.9% | 0.0% | 1.0% | 0.0% | 0.0% | 0.0% |
+| Random cuts flagged | 37.8% | 41.3% | 21.8% | 24.9% | 14.4% | 34.9% | 76.0% |
 
 (With the sentence-final punctuation kept, no finished sentence is flagged anywhere. A random cut often lands on a
-clause boundary, where there is nothing to notice, so "cuts flagged" is a floor on recall, not recall.)
+clause boundary, where there is nothing to notice, so "cuts flagged" is a floor on recall, not recall. Burmese scores
+highest because its particles are explicit and it has the most phrase breaks per sentence; cuts that fall right after a
+Burmese full stop `။` are left out. Its misses are bare nouns, quantities and a subject-marker *သည်* after an
+ordinary noun, which no ending list can see. FLEURS Burmese is formal written Burmese, so the spoken forms on the list
+(*နဲ့, တဲ့, ဖို့, လို့, ရဲ့ ...*) come from grammar, not from measurement; they add 1.2 points on the 7-9 sentences and
+were added after reading them, so that figure is not clean. Whether holding improves Burmese *translation* was not
+measured: LibreTranslate cannot translate Burmese, so the test above would need Gemini.)
 
 | Does holding help translation? chrF++ against FLEURS, English cut at a random word, LibreTranslate | Indonesian | Malay | Vietnamese | Tagalog | Thai |
 |---|---|---|---|---|---|

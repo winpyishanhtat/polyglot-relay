@@ -60,6 +60,17 @@ class HoldTests(HoldTestCase):
         self.assertEqual(self.sent, [("main", "We will meet at the station tomorrow.", "en")])
         self.assertEqual((holds() - before[0], holds(outcome="merged") - before[1]), (1, 1))
 
+    def test_a_burmese_slice_that_stops_on_a_postposition_is_held_and_joined(self):
+        self.slice(("ကျွန်ုပ်တို့ မနက်ဖြန် ရုံးတွင်", "my"))                  # "we ... at the office"
+        self.assertEqual(self.sent, [])
+        self.slice(("အစည်းအဝေး ကျင်းပမည်", "my"))                          # "will hold a meeting"
+        self.assertEqual(self.sent, [("main", "ကျွန်ုပ်တို့ မနက်ဖြန် ရုံးတွင် အစည်းအဝေး ကျင်းပမည်", "my")])
+
+    def test_a_finished_burmese_slice_and_a_thai_slice_are_not_held(self):
+        self.slice(("ကျွန်ုပ်တို့ ဈေးသို့ သွားခဲ့ပါသည်", "my"))
+        self.slice(("สวัสดีครับ ทุกคน และ", "th"))
+        self.assertEqual([lang for _, _, lang in self.sent], ["my", "th"])
+
     def test_a_finished_slice_goes_straight_through(self):
         self.slice(("We will meet at the station.", "en"))
         self.assertEqual(self.sent, [("main", "We will meet at the station.", "en")])

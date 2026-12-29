@@ -107,8 +107,8 @@ class RuleLayerCompletenessTests(unittest.TestCase):
     def test_case_and_curly_apostrophes_do_not_matter(self):
         self.assertFalse(self.finished("WE WENT TO THE", "en")[0])
 
-    def test_languages_without_word_spaces_are_never_held(self):
-        for lang, text in (("th", "สวัสดีครับ ทุกคน และ"), ("my", "မင်္ဂလာပါ"), ("km", "សួស្តី"), ("lo", "ສະບາຍດີ")):
+    def test_thai_khmer_and_lao_are_never_held(self):
+        for lang, text in (("th", "สวัสดีครับ ทุกคน และ"), ("km", "សួស្តី"), ("lo", "ສະບາຍດີ")):
             done, why = self.finished(text, lang)
             self.assertTrue(done, lang)
             self.assertIn("never held", why)
@@ -124,6 +124,90 @@ class RuleLayerCompletenessTests(unittest.TestCase):
         with NO_PARSER:
             self.assertFalse(L.is_complete("We went to the", "en"))
             self.assertTrue(L.is_complete("We went home", "en"))
+
+
+class BurmeseCompletenessTests(unittest.TestCase):
+    """Burmese is verb-final, so a clause that stops on a postposition, a linking or relative particle, a comma or a
+    number is cut off; one that stops on a verb with its final particle is finished. No parser is involved."""
+
+    def finished(self, text):
+        with NO_PARSER:
+            return L.completeness(text, "my")
+
+    def test_a_clause_that_stops_on_a_postposition_or_linking_particle_is_unfinished(self):
+        for text in ("သူ ကျောင်းကို",                       # to school (the verb is still to come)
+                     "ကျွန်ုပ်တို့ မနက်ဖြန် ရုံးတွင်",         # at the office
+                     "သူ ဆေးခန်းသို့ သွားပြီး",               # went to the clinic and ...
+                     "မိုးရွာသည့်",                            # ... that rains (relative clause)
+                     "အလုပ်ကို ပြီးအောင်",                     # so that ...
+                     "သူသည် မြို့မှ",                           # from the city
+                     "နောက်ပိုင်းတွင်၊",                       # a comma: the sentence goes on
+                     "ပွဲကို ကျင်းပခဲ့သော်လည်း",              # although ...
+                     "သူ့ကိုပြောလိုက်သော"):                   # written without spaces
+            done, why = self.finished(text)
+            self.assertFalse(done, text)
+            self.assertIn("ends with", why)
+
+    def test_the_reason_names_the_ending(self):
+        self.assertEqual(self.finished("သူ ကျောင်းကို")[1], "ends with the postposition 'ကို'")
+        self.assertEqual(self.finished("သူ ဆေးခန်းသို့ သွားပြီး")[1], "ends with the linking or relative particle 'ပြီး'")
+
+    def test_the_spoken_forms_of_the_particles_count_too(self):
+        for text in ("သူ့ရဲ့", "ကျွန်တော်နဲ့", "ဈေးကို သွားတဲ့", "ဈေးကို သွားဖို့", "ပြောပေမယ့်", "ဖြစ်တယ်လို့"):
+            self.assertFalse(self.finished(text)[0], text)
+
+    def test_a_verb_with_its_final_particle_is_finished(self):
+        for text in ("ကျွန်ုပ်တို့ ဈေးသို့ သွားခဲ့ပါသည်",     # we went to the market
+                     "ကျောင်းသားများ စာသင်ကြသည်",            # the students study (verb ကြ + သည်)
+                     "ကျွန်ုပ်တို့ဈေးသို့သွားခဲ့ပါသည်",       # no spaces at all
+                     "ကျေးဇူးတင်ပါတယ်", "မင်္ဂလာပါ",          # spoken forms and a greeting
+                     "ကျွန်တော် Google"):                    # a Latin-script name: nothing to go on
+            self.assertTrue(self.finished(text)[0], text)
+
+    def test_sentence_final_punctuation_ends_the_wait_even_after_a_particle(self):
+        for text in ("သူ ကျောင်းကို။", "ကျွန်ုပ်တို့ ဈေးသို့ သွားခဲ့ပါသည်။", '"သူ သွားခဲ့သည်။"'):
+            done, why = self.finished(text)
+            self.assertTrue(done, text)
+            self.assertIn("punctuation", why)
+
+    def test_the_subject_marker_is_told_from_the_verb_ending_by_what_comes_before_it(self):
+        # သည် ends a formal clause after a verb, but also marks the subject after a noun phrase.
+        for text in ("သည်", "ကျောင်းသားများသည်", "စာရေးခြင်းသည်", "သူတို့သည်", "ဆရာ သူသည်"):
+            done, why = self.finished(text)
+            self.assertFalse(done, text)
+            self.assertIn("subject marker", why)
+        self.assertTrue(self.finished("သူ စာဖတ်သည်")[0])
+
+    def test_a_number_at_the_end_is_unfinished_unless_it_is_closed_in_brackets(self):
+        self.assertFalse(self.finished("ပွဲကို ကျင်းပခဲ့သည့် ၂၀၁၇")[0])
+        self.assertTrue(self.finished("ဖော်ပြနိုင်သည် (အိုယာဗက်၊ ၂၀၀၂)")[0])
+
+    def test_text_with_no_burmese_in_it_is_not_judged(self):
+        for text in ("Room 5", "s0", "Hello world and", "12345", "..."):
+            done, why = self.finished(text)
+            self.assertTrue(done or "ellipsis" in why, text)
+        for text in ("Room 5", "s0", "12345"):
+            self.assertEqual(self.finished(text), (True, "no Burmese text to judge"))
+
+    def test_please_do_not_ends_with_a_particle_but_is_a_complete_command(self):
+        self.assertTrue(self.finished("မမေ့ပါနှင့်")[0])
+        self.assertFalse(self.finished("သူနှင့်")[0])
+
+    def test_the_asat_and_dot_below_may_come_in_either_order(self):
+        usual, swapped = "မိုးရွာသည့်", "မိုးရွာသည\u103a\u1037"
+        self.assertNotEqual(usual, swapped)
+        self.assertFalse(self.finished(usual)[0])
+        self.assertFalse(self.finished(swapped)[0])
+
+    def test_a_trailing_ellipsis_and_empty_text(self):
+        self.assertFalse(self.finished("ကျွန်တော် ပြောချင်တာက...")[0])
+        self.assertTrue(self.finished("")[0])
+        self.assertTrue(self.finished("   ")[0])
+
+    def test_the_hold_applies_to_burmese_through_completeness_and_is_complete(self):
+        with NO_PARSER:
+            self.assertFalse(L.is_complete("သူ ကျောင်းကို", "my"))
+            self.assertTrue(L.is_complete("သူ ကျောင်းသွားသည်", "my"))
 
 
 class RuleLayerAnalysisTests(unittest.TestCase):
@@ -197,6 +281,8 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(info["languages"]["id"]["holds_unfinished_clauses"])
         self.assertEqual(info["languages"]["th"]["backend"], "none")
         self.assertFalse(info["languages"]["th"]["holds_unfinished_clauses"])
+        self.assertTrue(info["languages"]["my"]["holds_unfinished_clauses"])      # by its particle list, without a parser
+        self.assertEqual(info["languages"]["my"]["backend"], "none")
 
     def test_a_missing_model_falls_back_quietly(self):
         L._load.cache_clear()

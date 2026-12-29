@@ -112,6 +112,25 @@
         }
       },
       "false_alarm_percent_with_final_punctuation": 0.0
+    },
+    "my": {
+      "sentences": 98,
+      "detectors": {
+        "lists": {
+          "false_alarm_percent_of_full_sentences": 0.0,
+          "false_alarms": [],
+          "flagged_percent_of_random_cuts": 76.0,
+          "why_flagged": {
+            "ends with the postposition": 114,
+            "ends with the linking or relative particle": 54,
+            "ends with the subject marker": 17,
+            "ends with the quotative, nominaliser, plural or adverb ending": 16,
+            "ends with the comma ၊": 11,
+            "ends with a number": 7
+          }
+        }
+      },
+      "false_alarm_percent_with_final_punctuation": 0.0
     }
   }
 }

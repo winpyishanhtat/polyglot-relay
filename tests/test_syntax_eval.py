@@ -85,17 +85,30 @@ class ExperimentTests(unittest.TestCase):
         write_tsv(self.folder, "en_us", ids)
         for code in ("id_id", "ms_my", "vi_vn", "fil_ph", "th_th"):
             write_tsv(self.folder, code, {sid: f"[{code}] {text}" for sid, text in ids.items()})
+        write_tsv(self.folder, "my_mm", {                                   # Burmese: phrases are space-separated, ။ ends a sentence
+            "907": "ကျွန်ုပ်တို့ မနက်ဖြန် မြို့ထဲရှိ ရုံးတွင် အစည်းအဝေး ကျင်းပမည် ဖြစ်ပါသည်။",
+            "908": "ကျောင်းသားများ သည် ပညာရေးဝန်ကြီးဌာန၏ စာမေးပွဲကို နှစ်စဉ် ဖြေဆိုကြသည်။",
+            "909": "သူ သည် အလုပ်မှ ပြန်လာပြီး ညစာကို မိသားစုနှင့်အတူ စားခဲ့သည်။",
+            "917": "မနေ့က မိုးအလွန် ကြီးကြီး ရွာသွန်းသဖြင့် ကျင်းပမည့် ပွဲကို ရက်ရွှေ့ဆိုင်းလိုက်ရပါသည်။"})
 
     def test_completeness_reports_each_language_and_detector(self):
         result = E.completeness(self.folder, split="final")
         self.assertEqual(result["split"], "final")
-        self.assertEqual(set(result["languages"]), {"en", "id", "ms", "vi", "tl"})
+        self.assertEqual(set(result["languages"]), {"en", "id", "ms", "vi", "tl", "my"})
         english = result["languages"]["en"]
         self.assertEqual(english["sentences"], 4)
         self.assertEqual(list(english["detectors"]), ["lists"])            # no parser patched in: lists only
         self.assertEqual(english["false_alarm_percent_with_final_punctuation"], 0.0)
         flagged = english["detectors"]["lists"]["flagged_percent_of_random_cuts"]
         self.assertTrue(0 <= flagged <= 100)
+
+    def test_burmese_is_scored_with_its_own_rules_and_its_full_stops_are_stripped(self):
+        burmese = E.completeness(self.folder, split="final")["languages"]["my"]
+        self.assertEqual(burmese["sentences"], 4)
+        # Every sentence ends in a verb with its final particle, so none is flagged once the full stop is removed ...
+        self.assertEqual(burmese["detectors"]["lists"]["false_alarm_percent_of_full_sentences"], 0.0)
+        # ... and a cut after a postposition, a linking particle or a subject marker is noticed.
+        self.assertGreater(burmese["detectors"]["lists"]["flagged_percent_of_random_cuts"], 0)
 
     def test_completeness_on_an_empty_split_does_not_divide_by_zero(self):
         self.assertEqual(E.completeness(self.folder, split="dev")["languages"]["en"]["sentences"], 0)

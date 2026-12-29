@@ -42,8 +42,8 @@ sys.path.insert(0, str(ROOT))
 import linguistics  # noqa: E402
 from eval import metrics  # noqa: E402
 
-FLEURS = {"en": "en_us", "id": "id_id", "ms": "ms_my", "vi": "vi_vn", "tl": "fil_ph", "th": "th_th"}
-TRAILING = ".!?\u3002\"'\u201d\u2019) "
+FLEURS = {"en": "en_us", "id": "id_id", "ms": "ms_my", "vi": "vi_vn", "tl": "fil_ph", "th": "th_th", "my": "my_mm"}
+TRAILING = ".!?\u3002\u104b\"'\u201d\u2019) "
 
 
 def in_split(sentence_id: str, split: str) -> bool:
@@ -78,8 +78,9 @@ def rate(count: int, total: int) -> float:
 
 def completeness(tsv: pathlib.Path, seed: int = 0, cuts: int = 3, split: str = "final") -> dict:
     out: dict = {"split": split, "cuts_per_sentence": cuts, "languages": {}}
-    for lang in ("en", "id", "ms", "vi", "tl"):
-        sentences = [s for sid, s in load(tsv, lang).items() if len(s.split()) >= 8 and in_split(sid, split)]
+    for lang in ("en", "id", "ms", "vi", "tl", "my"):
+        shortest = 6 if lang == "my" else 8             # Burmese phrases are longer: about 10 per FLEURS sentence
+        sentences = [s for sid, s in load(tsv, lang).items() if len(s.split()) >= shortest and in_split(sid, split)]
         rng = random.Random(seed)
         detectors = {"lists": lambda t: linguistics._complete(t, lang, None)}
         if linguistics.backend(lang) == "spacy":
@@ -97,6 +98,8 @@ def completeness(tsv: pathlib.Path, seed: int = 0, cuts: int = 3, split: str = "
                 words = plain.split()
                 for _ in range(cuts):
                     piece = " ".join(words[:cut(words, rng)])
+                    if piece.rstrip("\"'\u201d\u2019) ").endswith("\u104b"):
+                        continue                         # the cut fell right after a Burmese full stop: that piece is finished
                     done, why = decide(piece)
                     total_cuts += 1
                     if not done:
