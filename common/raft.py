@@ -11,8 +11,8 @@ Chosen with POLYGLOT_ELECTION=raft (the default stays Bully). The differences th
   the jobs it replicates, so a standby ignores a deposed leader.
 * The term and the vote are kept on disk (POLYGLOT_RAFT_STATE) so a broker that restarts cannot vote twice.
 
-The price is availability: with 3 brokers the relay survives one failure, not two (use 5 for two). Only the
-election is Raft; jobs are still replicated as before, not through a Raft log.
+The price is availability: with 3 brokers the relay survives one failure, not two (use 5 for two). This module is
+the election; the jobs are kept in a majority-replicated log by common/raft_log.py.
 """
 from __future__ import annotations
 

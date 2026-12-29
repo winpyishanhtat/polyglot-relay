@@ -478,10 +478,27 @@ class LiveParallelOrderingTests(unittest.TestCase):
             on_unrecognized()
             return iter([])
 
-        with mock.patch("web_ui.transcribe_file", side_effect=fake_transcribe):
+        with mock.patch("web_ui.transcribe_file", side_effect=fake_transcribe), \
+                mock.patch("web_ui.service_health.observations", return_value={}):
             with self.assertRaises(ValueError) as caught:
                 runtime.submit_audio(b"media", "my")
-        self.assertIn("Gemini transcription was unavailable", str(caught.exception))
+        self.assertIn("Gemini transcription unavailable", str(caught.exception))
+
+    def test_upload_where_every_window_failed_reports_what_the_service_health_saw(self):
+        from web_ui import DashboardRuntime
+
+        runtime = DashboardRuntime()
+
+        def fake_transcribe(path, *_args, on_unrecognized=None, **_kwargs):
+            on_unrecognized()
+            return iter([])
+
+        seen = {"my": {"detail": "Gemini quota reached; retry in a minute."}}
+        with mock.patch("web_ui.transcribe_file", side_effect=fake_transcribe), \
+                mock.patch("web_ui.service_health.observations", return_value=seen):
+            with self.assertRaises(ValueError) as caught:
+                runtime.submit_audio(b"media", "my")
+        self.assertIn("Gemini quota reached", str(caught.exception))
 
 
 class EnglishPivotDashboardTests(unittest.TestCase):
