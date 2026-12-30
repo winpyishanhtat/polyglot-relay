@@ -145,6 +145,42 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(len(calls), first)                                 # the second run asked for nothing
         self.assertTrue(json.loads(cache.read_text(encoding="utf-8")))
 
+    def test_burmese_mt_translates_into_english_and_scores_each_strategy(self):
+        english = E.load(self.folder, "en")
+        burmese = E.load(self.folder, "my")
+        by_text = {text: english[sid] for sid, text in burmese.items()}
+
+        def echo_whole_sentences(text: str) -> str:
+            # A perfect translator for whole sentences; a fragment comes back as a stub, like a cut-off clause would.
+            stripped = text.rstrip("။ ")
+            for sentence, reference in by_text.items():
+                if sentence.rstrip("။ ") == stripped:
+                    return reference
+            return "(fragment)"
+        result = E.mt_burmese(self.folder, echo_whole_sentences, 10, split="final")
+        self.assertEqual((result["sentences"], result["source"], result["target"]), (4, "my", "en"))
+        self.assertEqual(set(result["chrf"]), {"split", "hold_rules", "whole"})
+        self.assertEqual(result["chrf"]["whole"], 100.0)
+        self.assertLess(result["chrf"]["split"], 100.0)
+        # Holding can only move the score towards "whole", never past it, and only through held cuts.
+        self.assertGreaterEqual(result["chrf"]["hold_rules"], result["chrf"]["split"])
+        self.assertLessEqual(result["chrf"]["hold_rules"], result["chrf"]["whole"])
+        for diff, low, high in result["chrf_difference_95ci"].values():
+            self.assertLessEqual(low, high)
+
+    def test_burmese_mt_asks_for_each_text_once_and_reuses_the_cache_file(self):
+        cache = self.folder / "my-cache.json"
+        calls = []
+
+        def translate(text: str) -> str:
+            calls.append(text)
+            return f"en:{text}"
+        E.mt_burmese(self.folder, translate, 10, split="final", cache_file=cache)
+        first = len(calls)
+        E.mt_burmese(self.folder, translate, 10, split="final", cache_file=cache)
+        self.assertGreater(first, 0)
+        self.assertEqual(len(calls), first)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,9 @@ transcript that stops where the speaker paused.
   boundary, where there is nothing to notice, so this is a floor on recall, not recall. Two detectors are
   compared on English: the word lists alone, and the lists plus the dependency parse.
 
+`mt-burmese` - the same test for Burmese speech, translated into English by the relay's Gemini translator (needs
+  GEMINI_API_KEY in the environment of this process only; see mt_burmese).
+
 `mt` - does holding a fragment actually improve the translation?
   English sentences are cut at a random word boundary into A and B. Four strategies translate them into
   Indonesian, Malay, Vietnamese, Tagalog and Thai with the project's own LibreTranslate and are scored with chrF
@@ -27,6 +30,7 @@ import argparse
 import collections
 import csv
 import json
+import os
 import pathlib
 import random
 import statistics
@@ -34,6 +38,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -203,19 +208,91 @@ def mt(tsv: pathlib.Path, url: str, sentences: int, seed: int = 0, threads: int 
     return out
 
 
+def mt_burmese(tsv: pathlib.Path, translate: Callable[[str], str], sentences: int, seed: int = 0, threads: int = 4,
+               split: str = "final", cache_file: pathlib.Path | None = None, engine: str = "") -> dict:
+    """The same question as `mt`, for Burmese speech: a Burmese sentence is cut at a random phrase boundary into A
+    and B, translated INTO ENGLISH (LibreTranslate cannot read Burmese, so `translate` is the relay's Gemini
+    translator) and scored with chrF against the FLEURS English sentence of the same id. `split` translates A and B
+    on their own, `hold_rules` translates them together when the Burmese rule says A is unfinished, and `whole` is
+    the uncut sentence. A cut that is not held gives the same text as `split`, so only held cuts can differ."""
+    burmese, english = load(tsv, "my"), load(tsv, "en")
+    rng = random.Random(seed)
+    chosen = [(sid, text) for sid, text in sorted(burmese.items())
+              if len(text.split()) >= 6 and sid in english and in_split(sid, split)]
+    rng.shuffle(chosen)
+    chosen = chosen[:sentences]
+    pieces = []
+    for sid, text in chosen:
+        plain = strip_final(text)
+        words = plain.split()
+        k = cut(words, rng)
+        first, rest = " ".join(words[:k]), " ".join(words[k:]) + text[len(plain):]
+        pieces.append((sid, first, rest, f"{first} {rest}"))
+    held = [not linguistics._complete(first, "my", None)[0] for _, first, _, _ in pieces]
+    cache: dict[str, str] = {}
+    if cache_file and cache_file.exists():                      # translations vary between calls: reuse them on a rerun
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+
+    def cached(text: str) -> str:
+        if text not in cache:
+            cache[text] = translate(text)
+        return cache[text]
+
+    try:
+        with ThreadPoolExecutor(threads) as pool:
+            list(pool.map(cached, [text for piece in pieces for text in piece[1:]]))
+    finally:
+        if cache_file:
+            cache_file.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    refs = [english[sid] for sid, *_ in pieces]
+    split_out = [f"{cache[first]} {cache[rest]}" for _, first, rest, _ in pieces]
+    whole = [cache[full] for *_, full in pieces]
+    hold = [whole[n] if held[n] else split_out[n] for n in range(len(pieces))]
+    scores = {name: round(metrics.chrf(refs, hyps), 2)
+              for name, hyps in (("split", split_out), ("hold_rules", hold), ("whole", whole))}
+    out: dict = {"split": split, "sentences": len(pieces), "source": "my", "target": "en", "engine": engine,
+                 "held_percent": rate(sum(held), len(pieces)), "chrf": scores,
+                 "chrf_difference_95ci": {"hold_rules_minus_split": difference_ci(refs, split_out, hold),
+                                          "whole_minus_split": difference_ci(refs, split_out, whole)}}
+    chosen_held = [n for n in range(len(pieces)) if held[n]]
+    if chosen_held:
+        deltas = [metrics.chrf([refs[n]], [whole[n]]) - metrics.chrf([refs[n]], [split_out[n]]) for n in chosen_held]
+        out["held_cuts"] = {"cuts": len(chosen_held),
+                            "split": round(metrics.chrf([refs[n] for n in chosen_held], [split_out[n] for n in chosen_held]), 2),
+                            "whole": round(metrics.chrf([refs[n] for n in chosen_held], [whole[n] for n in chosen_held]), 2),
+                            "sentences_improved_percent": rate(sum(d > 0 for d in deltas), len(deltas)),
+                            "sentences_worse_percent": rate(sum(d < 0 for d in deltas), len(deltas)),
+                            "median_chrf_change": round(statistics.median(deltas), 2)}
+    return out
+
+
+def relay_translator() -> Callable[[str], str]:
+    """Burmese -> English through the relay's own Translator (the Gemini backend; it reads GEMINI_API_KEY and
+    GEMINI_TEXT_MODEL from the environment, which the caller sets for this process only)."""
+    from eval.fleurs_eval import default_translator
+    translate = default_translator("en")
+    return lambda text: translate(text, "my")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mode", choices=("completeness", "mt"))
+    parser.add_argument("mode", choices=("completeness", "mt", "mt-burmese"))
     parser.add_argument("--tsv", type=pathlib.Path, required=True, help="folder with <fleurs code>.test.tsv files")
     parser.add_argument("--out", type=pathlib.Path)
     parser.add_argument("--libretranslate", default="http://127.0.0.1:5001")
     parser.add_argument("--sentences", type=int, default=150)
     parser.add_argument("--cache", type=pathlib.Path, help="file that keeps LibreTranslate's answers between runs")
+    parser.add_argument("--seed", type=int, default=0, help="seed of the random cuts (mt-burmese)")
     parser.add_argument("--split", choices=("dev", "test", "final", "all"), default="final",
                         help="dev and test were used to write the rules; report on final")
     args = parser.parse_args()
-    result = (completeness(args.tsv, split=args.split) if args.mode == "completeness"
-              else mt(args.tsv, args.libretranslate, args.sentences, split=args.split, cache_file=args.cache))
+    if args.mode == "completeness":
+        result = completeness(args.tsv, split=args.split)
+    elif args.mode == "mt-burmese":
+        result = mt_burmese(args.tsv, relay_translator(), args.sentences, seed=args.seed, split=args.split,
+                            cache_file=args.cache, engine=os.getenv("GEMINI_TEXT_MODEL", ""))
+    else:
+        result = mt(args.tsv, args.libretranslate, args.sentences, split=args.split, cache_file=args.cache)
     text = json.dumps(result, indent=2, ensure_ascii=False)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

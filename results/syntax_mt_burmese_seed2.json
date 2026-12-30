@@ -1,0 +1,33 @@
+{
+  "split": "final",
+  "sentences": 98,
+  "source": "my",
+  "target": "en",
+  "engine": "gemini-flash-lite-latest",
+  "held_percent": 76.5,
+  "chrf": {
+    "split": 53.19,
+    "hold_rules": 57.38,
+    "whole": 58.33
+  },
+  "chrf_difference_95ci": {
+    "hold_rules_minus_split": [
+      4.19,
+      2.55,
+      6.0
+    ],
+    "whole_minus_split": [
+      5.14,
+      3.35,
+      6.95
+    ]
+  },
+  "held_cuts": {
+    "cuts": 75,
+    "split": 51.1,
+    "whole": 56.51,
+    "sentences_improved_percent": 72.0,
+    "sentences_worse_percent": 28.0,
+    "median_chrf_change": 5.08
+  }
+}

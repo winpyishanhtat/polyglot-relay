@@ -335,7 +335,7 @@ dashboard holds the fragment and joins it to the next slice of the room before s
 | Tokenization | Everything below; language-aware (Thai, Burmese, Khmer and Lao have no spaces, so they give phrases, not words) |
 | POS tagging, **dependency parse** | The "is the clause finished?" decision: a preposition with no object, a subordinate clause with no main clause, a long stretch with no verb |
 | Morphological analysis (lemmas, features) | Key terms: "mosques" and "mosque" count as one |
-| Chunking (noun phrases), named entities | The names and noun phrases of a session, listed at `/api/entities` as glossary candidates |
+| Chunking (noun phrases), named entities | Names are counted per session and listed at `/api/entities` as glossary candidates, next to the key terms; noun chunks are returned by `POST /api/syntax` |
 | Stop-word removal | Key-term extraction only. **Never applied to the text sent for translation**: dropping "not" or "the" changes the meaning and the grammar the translators rely on |
 
 The decision, cheapest evidence first: sentence-final punctuation means finished; a trailing ellipsis, dash or colon
@@ -372,8 +372,8 @@ highest because its particles are explicit and it has the most phrase breaks per
 Burmese full stop `။` are left out. Its misses are bare nouns, quantities and a subject-marker *သည်* after an
 ordinary noun, which no ending list can see. FLEURS Burmese is formal written Burmese, so the spoken forms on the list
 (*နဲ့, တဲ့, ဖို့, လို့, ရဲ့ ...*) come from grammar, not from measurement; they add 1.2 points on the 7-9 sentences and
-were added after reading them, so that figure is not clean. Whether holding improves Burmese *translation* was not
-measured: LibreTranslate cannot translate Burmese, so the test above would need Gemini.)
+were added after reading them, so that figure is not clean. Burmese is not in the translation table below because
+LibreTranslate cannot translate it; it has its own test, further down.)
 
 | Does holding help translation? chrF++ against FLEURS, English cut at a random word, LibreTranslate | Indonesian | Malay | Vietnamese | Tagalog | Thai |
 |---|---|---|---|---|---|
@@ -390,6 +390,25 @@ zero except Thai's, +0.09 (0.01, 0.29)), so most of the benefit comes from the l
 names. Random cuts overstate the share of mid-clause breaks (real pauses favour clause boundaries), the engine is
 LibreTranslate rather than Gemini, and live latency (a held caption appears one slice later) was not measured end to
 end. Raw numbers: `results/syntax_completeness.json`, `results/syntax_mt.json`.
+
+**Burmese translation** (`python -m eval.syntax_eval mt-burmese`, results in `results/syntax_mt_burmese*.json`): the
+same test with Burmese speech, translated *into English* by the relay's own Gemini translator
+(`gemini-flash-lite-latest`) and scored with chrF++ against the FLEURS English sentence; the 98 sentences of the 7-9 split, cut at
+a random phrase boundary, with three different random cuts (seeds 0, 1, 2). It needs `GEMINI_API_KEY` in the
+environment of that process (take it from `.env`; do not put it in a file).
+
+| chrF++, Burmese to English | Each part alone | Hold when the rule says unfinished | Change (95% bootstrap interval) | Never cut | Cuts held |
+|---|---|---|---|---|---|
+| Seed 0 | 55.04 | 58.14 | +3.10 (+1.63, +4.71) | 59.10 | 70.4% |
+| Seed 1 | 53.39 | 57.04 | +3.64 (+2.30, +5.22) | 59.23 | 68.4% |
+| Seed 2 | 53.19 | 57.38 | +4.19 (+2.55, +6.00) | 58.33 | 76.5% |
+
+The gain is larger than for the five LibreTranslate languages above (+0.34 to +1.05), and every interval is above zero.
+It recovers about three quarters of what the uncut sentence would give; among the held cuts 72-87% of sentences
+improve and 13-28% get worse. Caveats: random cuts overstate mid-clause breaks, Gemini's wording varies between calls
+(the three seeds change the cuts, not only the wording), the sentences are the ones the Burmese rule was frozen on
+(the 1.2 points of spoken-form particles were added after reading them, though they barely occur in formal text), and
+the delay a hold adds in live use was not measured.
 
 ## Speech-to-text: voice activity and invented fragments
 
